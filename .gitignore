@@ -40,3 +40,7 @@ yarn.lock
 # Freebuff workspace metadata
 .freebuff/project-id
 
+
+# agent instructions (kept local; AGENTS.md is committed)
+agents.md
+AGENTS.md
