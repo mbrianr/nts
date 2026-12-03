@@ -11,6 +11,8 @@
     "typecheck": "tsc --noEmit",
     "test": "playwright test",
     "test:unit": "node --test tests/offline/*.test.js",
+    "test:knowledge": "node scripts/test-knowledge.js",
+    "bench:knowledge": "node scripts/knowledge-benchmark.js",
     "clean:test": "powershell -Command \"Remove-Item -Recurse -Force test-data-* -ErrorAction SilentlyContinue\"",
     "clean:dist": "powershell -Command \"Remove-Item -Recurse -Force dist, release -ErrorAction SilentlyContinue\""
   },

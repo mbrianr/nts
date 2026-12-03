@@ -24,6 +24,7 @@ import ConfirmModal from "../components/ConfirmModal";
 import SubscriptionModal from "../components/SubscriptionModal";
 import ProgressToast from "../components/ProgressToast";
 const BrainGraph = React.lazy(() => import("../components/BrainGraph"));
+const SecondBrain = React.lazy(() => import("../components/SecondBrain/SecondBrain"));
 import type { ProgressData } from "../types/models";
 import { apiClient } from "../services/apiClient";
 import { getSubscriptionSummary, getSubscriptionAction, getPremiumRejectionMessage } from "../utils/subscription";
@@ -106,6 +107,12 @@ export default function Dashboard({ userName, userEmail, onLogout, isPremium, on
 
   const showErrorToast = useCallback((msg: string) => {
     setToastType("error");
+    setToastMessage(msg);
+    setTimeout(() => setToastMessage(null), 4000);
+  }, []);
+
+  const showToast = useCallback((msg: string, type: "success" | "error" = "success") => {
+    setToastType(type);
     setToastMessage(msg);
     setTimeout(() => setToastMessage(null), 4000);
   }, []);
@@ -1205,6 +1212,125 @@ export default function Dashboard({ userName, userEmail, onLogout, isPremium, on
     setView("all-notes");
     setCurrentId(noteId);
   }, []);
+  const handleGoToNotes = useCallback(() => {
+    setSelectedFolderId(null);
+    setView("all-notes");
+    setCurrentId(null);
+  }, []);
+
+  // Brain Graph IA edits go through the same note pipeline as the editor, but
+  // are applied immediately so the review decision can be trusted.
+  const applySecondBrainEdit = useCallback(
+    async (noteId: number, patch: { content?: string; tags?: string[] }) => {
+      const note = notes.find((n) => n.id === noteId);
+      if (!note) return false;
+
+      let currentContent = note.content;
+      if (currentContent === undefined) {
+        currentContent = getCachedContent(noteId, "text") ?? undefined;
+      }
+      if (currentContent === undefined) {
+        const loaded = await safeUpdate(
+          () => window.api.getNoteContent(noteId),
+          "Could not load the note before editing",
+        );
+        if (loaded === null) return false;
+        currentContent = loaded || "";
+      }
+
+      const pendingSave = saveTimersRef.current.get(noteId);
+      if (pendingSave !== undefined) {
+        clearTimeout(pendingSave);
+        saveTimersRef.current.delete(noteId);
+      }
+
+      const nextContent = patch.content ?? currentContent;
+      // Merge instead of replacing: a tag accepted from the AI workspace must
+      // not discard a tag the user added in the editor after indexing.
+      const nextTags = patch.tags
+        ? Array.from(
+            new Set([...(note.tags ?? []), ...patch.tags].map((tag) => tag.trim()).filter(Boolean)),
+          )
+        : note.tags ?? [];
+      const updated: Note = {
+        ...note,
+        content: nextContent,
+        tags: nextTags,
+        preview: (nextContent || "")
+          .replace(/!\\[.*?\\]\\(.*?\\)/g, "")
+          .replace(/[#*_`~\\[\\]]/g, "")
+          .trim()
+          .substring(0, 150),
+        updatedAt: Date.now(),
+      };
+
+      const saved = await safeUpdate(
+        () => window.api.updateNote(updated),
+        "Could not save the note change",
+      );
+      if (!saved) return false;
+
+      fetchedNotesRef.current.add(noteId);
+      setCachedContent(noteId, nextContent || "", "text");
+      setNotes((prev) => prev.map((n) => (n.id === noteId ? updated : n)));
+      return true;
+    },
+    [notes, safeUpdate],
+  );
+
+  const getSecondBrainNoteText = useCallback(
+    async (noteId: number): Promise<string | null> => {
+      const note = notes.find((n) => n.id === noteId);
+      if (!note) return null;
+      if (note.content !== undefined) return note.content;
+      const cached = getCachedContent(noteId, "text");
+      if (cached !== null) return cached;
+      const loaded = await safeUpdate(
+        () => window.api.getNoteContent(noteId),
+        "Could not read the note before linking",
+      );
+      return loaded ?? null;
+    },
+    [notes, safeUpdate],
+  );
+
+  const createSecondBrainNote = useCallback(
+    async (title: string, content: string, tags: string[] = []) => {
+      const newNote = await safeUpdate(
+        () => window.api.createNoteDashboard(),
+        "Could not create the draft note",
+      );
+      if (!newNote) return null;
+
+      const updated: Note = {
+        ...newNote,
+        name: title,
+        content,
+        tags,
+        preview: content
+          .replace(/!\\[.*?\\]\\(.*?\\)/g, "")
+          .replace(/[#*_`~\\[\\]]/g, "")
+          .trim()
+          .substring(0, 150),
+        updatedAt: Date.now(),
+      };
+      const saved = await safeUpdate(
+        () => window.api.updateNote(updated),
+        "Could not save the draft note",
+      );
+      if (!saved) return null;
+
+      fetchedNotesRef.current.add(newNote.id);
+      setCachedContent(newNote.id, content, "text");
+      setNotes((prev) =>
+        prev.some((n) => n.id === newNote.id)
+          ? prev.map((n) => (n.id === newNote.id ? { ...n, ...updated } : n))
+          : [...prev, updated],
+      );
+      return newNote.id;
+    },
+    [safeUpdate],
+  );
   const onMinimize = useCallback(() => window.api.minimizeWindow(), []);
   const onClose = useCallback(() => window.api.closeWindow(), []);
 
@@ -1248,7 +1374,21 @@ export default function Dashboard({ userName, userEmail, onLogout, isPremium, on
         <WindowBar onMinimize={onMinimize} onClose={onClose} />
         <div className="content-container">
           {!isSettingsView ? (
-            view === "brain" ? (
+            view === "brain-ai" ? (
+              <React.Suspense fallback={null}>
+                <SecondBrain
+                  notes={notes}
+                  folders={folders}
+                  accountKey={userEmail || userName || "local"}
+                  onOpenNote={handleOpenBrainNote}
+                  onApplyNoteEdit={applySecondBrainEdit}
+                  onCreateNote={createSecondBrainNote}
+                  getNoteText={getSecondBrainNoteText}
+                  onGoToNotes={handleGoToNotes}
+                  onToast={showToast}
+                />
+              </React.Suspense>
+            ) : view === "brain" ? (
               <React.Suspense fallback={null}>
                 <BrainGraph
                   notes={notes}

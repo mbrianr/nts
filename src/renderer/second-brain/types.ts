@@ -1,0 +1,285 @@
+/**
+ * Domain model for the Brain Graph IA workspace.
+ *
+ * Everything here is renderer-local and account-scoped: notes stay the source of
+ * truth for note content, while this store keeps derived knowledge, imported
+ * sources, suggestions, research briefs, agent runs and an audit trail.
+ */
+
+export type DocumentKind = "note" | "source";
+
+export interface KnowledgeDoc {
+  id: string;
+  kind: DocumentKind;
+  title: string;
+  text: string;
+  noteId?: number;
+  sourceId?: string;
+  /** Original source kind (conversation, document, web) for provenance text. */
+  sourceKind?: SourceKind;
+  /** Provenance of an imported source (file name, provider or URL). */
+  origin?: string;
+  folder?: string;
+  tags: string[];
+  createdAt?: number;
+  updatedAt: number;
+  wordCount: number;
+  excluded?: boolean;
+}
+
+export type ConceptKind = "technology" | "concept" | "entity" | "tag" | "project";
+
+export interface Concept {
+  id: string;
+  label: string;
+  kind: ConceptKind;
+  docIds: string[];
+  mentions: number;
+}
+
+export interface DocChunk {
+  id: string;
+  docId: string;
+  index: number;
+  heading: string;
+  text: string;
+  tokens: string[];
+  termCounts: Map<string, number>;
+}
+
+export interface Relation {
+  sourceId: string;
+  targetId: string;
+  score: number;
+  shared: string[];
+}
+
+export interface KnowledgeHealth {
+  notes: number;
+  sources: number;
+  words: number;
+  concepts: number;
+  relations: number;
+  /** Share of notes with at least one link or shared concept. */
+  connected: number;
+  /** Share of notes that mention at least one repeatedly-used concept. */
+  coverage: number;
+  /** Average completeness score of note bodies, 0..1. */
+  completeness: number;
+}
+
+export interface KnowledgeIndex {
+  docs: KnowledgeDoc[];
+  byId: Map<string, KnowledgeDoc>;
+  chunks: DocChunk[];
+  /** docId -> concept ids */
+  conceptsByDoc: Map<string, string[]>;
+  concepts: Map<string, Concept>;
+  /** docId -> related docs, strongest first. */
+  relations: Map<string, Relation[]>;
+  /** concept id -> doc ids */
+  docsByConcept: Map<string, string[]>;
+  idf: Map<string, number>;
+  docTermCounts: Map<string, Map<string, number>>;
+  docLengths: Map<string, number>;
+  avgDocLength: number;
+  health: KnowledgeHealth;
+  builtAt: number;
+  tagIndex: Map<string, string[]>;
+}
+
+export type SourceKind = "conversation" | "document" | "web" | "note";
+
+export interface BrainSource {
+  id: string;
+  kind: SourceKind;
+  title: string;
+  /** Where it came from: provider + conversation id, file name, URL or "note". */
+  origin: string;
+  provider?: string;
+  content: string;
+  capturedAt: number;
+  hash: string;
+  redactions: number;
+  /** Markdown/TXT text only; binary formats are pasted or converted by the user. */
+  fileType?: string;
+  noteId?: number;
+  processedAt?: number;
+}
+
+export type AgentId =
+  | "importer"
+  | "organizer"
+  | "researcher"
+  | "reviewer"
+  | "writer"
+  | "connector"
+  | "summarizer"
+  | "updater"
+  | "programmer";
+
+export type SuggestionKind =
+  | "link"
+  | "tag"
+  | "gap"
+  | "duplicate"
+  | "contradiction"
+  | "stale"
+  | "synthesis"
+  | "summary"
+  | "code";
+
+export type SuggestionStatus = "open" | "accepted" | "dismissed";
+
+export interface Suggestion {
+  id: string;
+  kind: SuggestionKind;
+  agent: AgentId;
+  docId: string;
+  relatedDocId?: string;
+  title: string;
+  detail: string;
+  /** Quotes or note titles that justify the suggestion. */
+  evidence: string[];
+  confidence: number;
+  status: SuggestionStatus;
+  createdAt: number;
+  /** Suggested tags, questions, link target or draft body. */
+  payload?: {
+    tags?: string[];
+    questions?: string[];
+    linkTo?: string;
+    draftTitle?: string;
+    draftBody?: string;
+    conceptId?: string;
+  };
+}
+
+export interface NoteVersion {
+  id: string;
+  noteId: number;
+  noteTitle: string;
+  content: string;
+  at: number;
+  reason: string;
+}
+
+export type ResearchPriority = "low" | "normal" | "high";
+export type ResearchStatus = "queued" | "dispatched" | "completed" | "canceled";
+export type ResearchProposalMode = "append" | "replace";
+
+export interface ResearchProposal {
+  noteId: number;
+  noteTitle: string;
+  mode: ResearchProposalMode;
+  /** Note body when the proposal was prepared, used for the diff and conflict check. */
+  before: string;
+  /** Candidate body that will be written if the user applies it. */
+  after: string;
+  /** Hash of `before`; applying is refused if the note changed in the meantime. */
+  baseHash: string;
+  createdAt: number;
+  appliedAt?: number;
+}
+
+export interface ResearchTask {
+  id: string;
+  objective: string;
+  questions: string[];
+  context: string;
+  originDocId?: string;
+  originTitle?: string;
+  priority: ResearchPriority;
+  status: ResearchStatus;
+  createdAt: number;
+  updatedAt: number;
+  brief: string;
+  result?: string;
+  proposal?: ResearchProposal;
+}
+
+export interface AgentRun {
+  id: string;
+  agent: AgentId;
+  startedAt: number;
+  finishedAt: number;
+  status: "ok" | "error";
+  summary: string;
+  produced: number;
+  error?: string;
+}
+
+export type ActivityKind =
+  | "index"
+  | "agent"
+  | "suggestion"
+  | "research"
+  | "import"
+  | "settings"
+  | "chat"
+  | "edit";
+
+export interface ActivityEvent {
+  id: string;
+  at: number;
+  kind: ActivityKind;
+  message: string;
+  meta?: string;
+}
+
+export interface Citation {
+  docId: string;
+  title: string;
+  excerpt: string;
+  score: number;
+  noteId?: number;
+}
+
+export interface ChatMessage {
+  id: string;
+  role: "user" | "assistant";
+  text: string;
+  at: number;
+  citations?: Citation[];
+  provider?: "local" | "ollama";
+  pending?: boolean;
+  error?: string;
+}
+
+export interface Automation {
+  id: "dedupe" | "gaps" | "stale" | "relations";
+  name: string;
+  description: string;
+  enabled: boolean;
+  lastRunAt?: number;
+}
+
+export interface BrainSettings {
+  excludeNoteIds: number[];
+  redactSecrets: boolean;
+  ollama: {
+    enabled: boolean;
+    url: string;
+    model: string;
+  };
+}
+
+export interface BrainStore {
+  version: 1;
+  sources: BrainSource[];
+  suggestions: Suggestion[];
+  versions: NoteVersion[];
+  research: ResearchTask[];
+  runs: AgentRun[];
+  activity: ActivityEvent[];
+  chat: ChatMessage[];
+  automations: Automation[];
+  reviewed: Record<string, number>;
+  settings: BrainSettings;
+}
+
+export interface IndexProgress {
+  done: number;
+  total: number;
+  label: string;
+}
