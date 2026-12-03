@@ -93,7 +93,7 @@ export function search(index: KnowledgeIndex, query: string, options: SearchOpti
     if (doc.tags.some((value) => fold(value) === foldedQuery)) boost += 0.3;
     score *= 1 + Math.min(0.8, boost);
 
-    const chunks = index.chunks.filter((chunk) => chunk.docId === doc.id);
+    const chunks = index.chunksByDoc.get(doc.id) ?? [];
     let bestChunk: DocChunk | undefined;
     let bestChunkScore = -1;
     for (const chunk of chunks) {

@@ -72,6 +72,8 @@ export interface KnowledgeIndex {
   docs: KnowledgeDoc[];
   byId: Map<string, KnowledgeDoc>;
   chunks: DocChunk[];
+  /** docId -> chunks, avoids scanning every passage for each hit. */
+  chunksByDoc: Map<string, DocChunk[]>;
   /** docId -> concept ids */
   conceptsByDoc: Map<string, string[]>;
   concepts: Map<string, Concept>;

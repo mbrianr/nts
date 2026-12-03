@@ -86,11 +86,9 @@ export interface LoadedStore {
 }
 
 /** Corrupt data never takes the app down: fall back to an empty workspace. */
-export function loadBrainStore(accountKey: string): LoadedStore {
+export function decodeBrainStore(raw: string): LoadedStore {
   const empty = emptyStore();
   try {
-    const raw = localStorage.getItem(storageKey(accountKey));
-    if (!raw) return { store: empty, recovered: false };
     const parsed = JSON.parse(raw) as Partial<BrainStore> | null;
     if (!parsed || typeof parsed !== "object") return { store: empty, recovered: true, error: "Stored knowledge data was unreadable." };
 
@@ -126,6 +124,43 @@ export function loadBrainStore(accountKey: string): LoadedStore {
   } catch {
     return { store: empty, recovered: true, error: "Stored knowledge data could not be parsed." };
   }
+}
+
+/** Legacy localStorage reader, only used to migrate into the encrypted store. */
+export function loadBrainStore(accountKey: string): LoadedStore {
+  try {
+    const raw = localStorage.getItem(storageKey(accountKey));
+    if (!raw) return { store: emptyStore(), recovered: false };
+    return decodeBrainStore(raw);
+  } catch {
+    return { store: emptyStore(), recovered: true, error: "Stored knowledge data could not be parsed." };
+  }
+}
+
+export function clearLegacyBrainStore(accountKey: string): void {
+  try {
+    localStorage.removeItem(storageKey(accountKey));
+  } catch {
+    /* Local storage can be unavailable on a locked profile. */
+  }
+}
+
+export function hasBrainStoreData(store: BrainStore): boolean {
+  return (
+    store.sources.length > 0 ||
+    store.suggestions.length > 0 ||
+    store.versions.length > 0 ||
+    store.research.length > 0 ||
+    store.runs.length > 0 ||
+    store.activity.length > 0 ||
+    store.chat.length > 0 ||
+    store.settings.excludeNoteIds.length > 0 ||
+    store.settings.ollama.enabled
+  );
+}
+
+export function encodeBrainStore(input: BrainStore): string {
+  return JSON.stringify(compactStore(input));
 }
 
 export interface SaveResult {

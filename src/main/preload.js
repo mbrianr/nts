@@ -51,6 +51,12 @@ contextBridge.exposeInMainWorld("api", {
     ipcRenderer.send("set-auth-token", null);
   },
 
+  // Knowledge workspace: encrypted in the main process with safeStorage.
+  loadKnowledgeStore: (accountKey) => ipcRenderer.invoke("knowledge-load", accountKey),
+  saveKnowledgeStore: (accountKey, data) =>
+    ipcRenderer.invoke("knowledge-save", { accountKey, data }),
+  clearKnowledgeStore: (accountKey) => ipcRenderer.invoke("knowledge-clear", accountKey),
+
   //cache
   saveNoteLocally: (note) => {
     try {

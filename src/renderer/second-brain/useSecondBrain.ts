@@ -22,8 +22,12 @@ import {
 } from "./research";
 import { answerLocally, askOllama, search, testOllama } from "./retrieval";
 import {
+  clearLegacyBrainStore,
+  decodeBrainStore,
   emptyStore,
+  encodeBrainStore,
   estimateStoreBytes,
+  hasBrainStoreData,
   loadBrainStore,
   mergeSuggestions,
   saveBrainStore,
@@ -145,16 +149,14 @@ export interface SecondBrainApi {
 export function useSecondBrain(options: UseSecondBrainOptions): SecondBrainApi {
   const { notes, folders, accountKey, onOpenNote, onApplyNoteEdit, onCreateNote, getNoteText, onToast } = options;
 
-  const loadedInitial = useMemo(() => loadBrainStore(accountKey), []);
-  const [store, setStore] = useState<BrainStore>(loadedInitial.store);
-  const [recovered, setRecovered] = useState<string | null>(
-    loadedInitial.error ? `${loadedInitial.error} Starting with an empty knowledge store; your notes are untouched.` : null,
-  );
+  const [store, setStore] = useState<BrainStore>(() => emptyStore());
+  const [hydrated, setHydrated] = useState(false);
+  const [recovered, setRecovered] = useState<string | null>(null);
   const [index, setIndex] = useState<KnowledgeIndex | null>(null);
   const [indexing, setIndexing] = useState(false);
   const [progress, setProgress] = useState<IndexProgress | null>(null);
   const [indexError, setIndexError] = useState<string | null>(null);
-  const [storage, setStorage] = useState<StorageInfo>({ bytes: estimateStoreBytes(loadedInitial.store) });
+  const [storage, setStorage] = useState<StorageInfo>({ bytes: 0 });
   const [runningAgent, setRunningAgent] = useState<AgentId | "all" | null>(null);
   const [pendingChat, setPendingChat] = useState(false);
   const [ollamaCheck, setOllamaCheck] = useState<OllamaCheck>({ state: "idle", models: [] });
@@ -167,30 +169,132 @@ export function useSecondBrain(options: UseSecondBrainOptions): SecondBrainApi {
   const accountRef = useRef(accountKey);
   const buildTokenRef = useRef(0);
   const askControllerRef = useRef<AbortController | null>(null);
-  const savedAccountRef = useRef(accountKey);
+  const hydratedRef = useRef(false);
+  const canPersistRef = useRef(false);
+  const loadedAccountRef = useRef<string | null>(null);
+  const loadTokenRef = useRef(0);
+  const saveTokenRef = useRef(0);
+  const noteTextCacheRef = useRef(new Map<number, { fingerprint: string; content: string }>());
 
-  /* -- account switch ---------------------------------------------------- */
+  /* -- encrypted account store ------------------------------------------- */
   useEffect(() => {
-    if (accountRef.current === accountKey) return;
+    const token = ++loadTokenRef.current;
+    let cancelled = false;
     accountRef.current = accountKey;
-    const loaded = loadBrainStore(accountKey);
-    setStore(loaded.store);
+    hydratedRef.current = false;
+    canPersistRef.current = false;
+    loadedAccountRef.current = null;
+    setHydrated(false);
+    setStore(emptyStore());
     setIndex(null);
     setProgress(null);
     setIndexing(false);
-    setRecovered(loaded.error ? `${loaded.error} Your notes are untouched.` : null);
+    setIndexError(null);
+    setRecovered(null);
+    setStorage({ bytes: 0 });
     setOllamaCheck({ state: "idle", models: [] });
+
+    const current = () => !cancelled && loadTokenRef.current === token;
+
+    const finish = (nextStore: BrainStore, bytes: number, error: string | null, persist: boolean) => {
+      if (!current()) return;
+      setStore(nextStore);
+      setStorage({ bytes, error: undefined });
+      setRecovered(error);
+      hydratedRef.current = true;
+      canPersistRef.current = persist;
+      loadedAccountRef.current = accountKey;
+      setHydrated(true);
+    };
+
+    async function load() {
+      const api = window.api;
+      if (typeof api?.loadKnowledgeStore !== "function") {
+        const legacy = loadBrainStore(accountKey);
+        finish(
+          legacy.store,
+          estimateStoreBytes(legacy.store),
+          legacy.error ? `${legacy.error} Starting with an empty knowledge store; your notes are untouched.` : null,
+          true,
+        );
+        return;
+      }
+
+      const loaded = await api.loadKnowledgeStore(accountKey);
+      if (!current()) return;
+      if (!loaded?.ok) {
+        finish(
+          emptyStore(),
+          0,
+          `${loaded?.error ?? "The encrypted knowledge store could not be read."} It was left untouched; your notes are untouched.`,
+          false,
+        );
+        return;
+      }
+
+      if (loaded.found && loaded.data) {
+        const decoded = decodeBrainStore(loaded.data);
+        if (decoded.recovered) {
+          finish(
+            emptyStore(),
+            0,
+            "The encrypted knowledge store is corrupt. It was preserved; no empty store will overwrite it. Clear it from Settings after exporting your notes.",
+            false,
+          );
+          return;
+        }
+        clearLegacyBrainStore(accountKey);
+        finish(decoded.store, loaded.bytes ?? estimateStoreBytes(decoded.store), null, true);
+        return;
+      }
+
+      const legacy = loadBrainStore(accountKey);
+      const hasData = hasBrainStoreData(legacy.store);
+      finish(
+        legacy.store,
+        estimateStoreBytes(legacy.store),
+        legacy.error
+          ? `${legacy.error} Starting with an empty knowledge store; your notes are untouched.`
+          : hasData
+            ? "The knowledge workspace is being migrated from local browser storage to encrypted, account-scoped storage."
+            : null,
+        true,
+      );
+    }
+
+    void load();
+    return () => {
+      cancelled = true;
+    };
   }, [accountKey]);
 
-  /* -- persistence -------------------------------------------------------- */
+  /* -- encrypted persistence --------------------------------------------- */
   useEffect(() => {
-    if (savedAccountRef.current !== accountKey) savedAccountRef.current = accountKey;
-    const timer = window.setTimeout(() => {
-      const result = saveBrainStore(accountKey, store);
-      setStorage({ bytes: result.bytes, error: result.error });
-    }, 250);
-    return () => window.clearTimeout(timer);
-  }, [store, accountKey]);
+    if (!hydrated || !canPersistRef.current || loadedAccountRef.current !== accountKey) return;
+    const token = ++saveTokenRef.current;
+    const timer = window.setTimeout(async () => {
+      const payload = encodeBrainStore(store);
+      const api = window.api;
+      if (typeof api?.saveKnowledgeStore !== "function") {
+        const result = saveBrainStore(accountKey, store);
+        if (saveTokenRef.current !== token || loadedAccountRef.current !== accountKey) return;
+        setStorage({ bytes: result.bytes, error: result.error });
+        return;
+      }
+
+      const result = await api.saveKnowledgeStore(accountKey, payload);
+      if (saveTokenRef.current !== token || loadedAccountRef.current !== accountKey) return;
+      setStorage({
+        bytes: result.bytes ?? payload.length * 2,
+        error: result.ok ? undefined : result.error,
+      });
+      if (result.ok) clearLegacyBrainStore(accountKey);
+    }, 350);
+    return () => {
+      window.clearTimeout(timer);
+      saveTokenRef.current += 1;
+    };
+  }, [store, accountKey, hydrated]);
 
   const noteSignature = useMemo(
     () =>
@@ -235,8 +339,11 @@ export function useSecondBrain(options: UseSecondBrainOptions): SecondBrainApi {
 
   /* -- index build -------------------------------------------------------- */
   useEffect(() => {
+    if (!hydrated) return;
     const token = ++buildTokenRef.current;
     let cancelled = false;
+    let buildWorker: Worker | null = null;
+    let cancelBuild: (() => void) | null = null;
     const isCancelled = () => cancelled || buildTokenRef.current !== token;
 
     async function run() {
@@ -250,6 +357,7 @@ export function useSecondBrain(options: UseSecondBrainOptions): SecondBrainApi {
       setProgress({ done: 0, total: textNotes.length, label: "Reading notes" });
 
       const loaded = new Map<number, string>();
+      const noteCache = noteTextCacheRef.current;
       let cursor = 0;
       let done = 0;
       const worker = async () => {
@@ -257,7 +365,15 @@ export function useSecondBrain(options: UseSecondBrainOptions): SecondBrainApi {
           const position = cursor++;
           if (position >= textNotes.length) return;
           const note = textNotes[position];
+          const fingerprint =
+            note.content !== undefined
+              ? `hash:${contentHash(note.content)}`
+              : `${Number(note.updatedAt) || 0}:${note.name}:${(note.tags || []).join(",")}`;
+          const previous = noteCache.get(note.id);
           let content = note.content;
+          if (content === undefined && previous?.fingerprint === fingerprint) {
+            content = previous.content;
+          }
           if (content === undefined) {
             const cached = getCachedContent(note.id, "text");
             if (cached !== null) {
@@ -271,6 +387,7 @@ export function useSecondBrain(options: UseSecondBrainOptions): SecondBrainApi {
               }
             }
           }
+          if (content !== undefined) noteCache.set(note.id, { fingerprint, content });
           loaded.set(note.id, content);
           done++;
           if (done % 10 === 0) {
@@ -280,6 +397,11 @@ export function useSecondBrain(options: UseSecondBrainOptions): SecondBrainApi {
       };
       await Promise.all(Array.from({ length: Math.min(6, Math.max(1, textNotes.length)) }, worker));
       if (isCancelled()) return;
+
+      const cacheLiveIds = new Set(textNotes.map((note) => note.id));
+      for (const noteId of noteCache.keys()) {
+        if (!cacheLiveIds.has(noteId)) noteCache.delete(noteId);
+      }
 
       setProgress({ done: textNotes.length, total: textNotes.length, label: "Building index" });
 
@@ -320,24 +442,75 @@ export function useSecondBrain(options: UseSecondBrainOptions): SecondBrainApi {
       await new Promise((resolve) => window.setTimeout(resolve, 20));
       if (isCancelled()) return;
 
-      let nextIndex: KnowledgeIndex | null = null;
-      try {
-        nextIndex = buildIndex(docs, {
-          isCancelled,
-          onProgress: (value, total) => {
-            if (!isCancelled()) setProgress({ done: value, total, label: "Building index" });
-          },
-        });
-      } catch (error) {
-        console.error("Could not build the knowledge index", error);
-        if (!isCancelled()) {
-          setIndexError("The knowledge index could not be built. Your notes were not modified.");
+      let buildError: string | null = null;
+      const nextIndex = await new Promise<KnowledgeIndex | null>((resolve) => {
+        let settled = false;
+        const settle = (value: KnowledgeIndex | null) => {
+          if (settled) return;
+          settled = true;
+          resolve(value);
+        };
+        cancelBuild = () => settle(null);
+
+        const runFallback = () => {
+          if (isCancelled()) {
+            settle(null);
+            return;
+          }
+          try {
+            settle(
+              buildIndex(docs, {
+                isCancelled,
+                onProgress: (value, total) => {
+                  if (!isCancelled()) setProgress({ done: value, total, label: "Building index" });
+                },
+              }),
+            );
+          } catch (error) {
+            console.error("Could not build the knowledge index", error);
+            buildError = "The knowledge index could not be built. Your notes were not modified.";
+            settle(null);
+          }
+        };
+
+        try {
+          buildWorker = new Worker("knowledge-worker.js");
+          buildWorker.onmessage = (event: MessageEvent) => {
+            if (isCancelled()) return;
+            const data = event.data as
+              | { type: "progress"; done: number; total: number }
+              | { type: "done"; index: KnowledgeIndex }
+              | { type: "error"; error?: string };
+            if (data.type === "progress") {
+              setProgress({ done: data.done, total: data.total, label: "Building index (worker)" });
+              return;
+            }
+            if (data.type === "error") {
+              buildWorker?.terminate();
+              runFallback();
+              return;
+            }
+            if (data.type === "done") settle(data.index);
+          };
+          buildWorker.onerror = () => {
+            buildWorker?.terminate();
+            runFallback();
+          };
+          buildWorker.postMessage({ docs });
+        } catch {
+          runFallback();
+        }
+      });
+
+      if (!nextIndex || isCancelled()) {
+        if (!isCancelled() && buildError) {
+          setIndexError(buildError);
           setIndexing(false);
           setProgress(null);
         }
         return;
       }
-      if (!nextIndex || isCancelled()) return;
+      buildWorker?.terminate();
 
       setIndex(nextIndex);
       setIndexing(false);
@@ -401,9 +574,11 @@ export function useSecondBrain(options: UseSecondBrainOptions): SecondBrainApi {
     void run();
     return () => {
       cancelled = true;
+      buildWorker?.terminate();
+      cancelBuild?.();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [noteSignature, folderKey, sourceKey, exclusionKey, rebuildNonce]);
+  }, [hydrated, noteSignature, folderKey, sourceKey, exclusionKey, rebuildNonce]);
 
   /* -- actions ------------------------------------------------------------ */
   const copyText = useCallback(async (text: string): Promise<boolean> => {

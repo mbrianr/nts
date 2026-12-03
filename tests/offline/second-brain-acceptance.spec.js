@@ -131,6 +131,8 @@ test("import, draft, link, restore and research diff stay reviewable", async () 
     ({ app } = await launchApp(profileDir, apiMock));
     const page = await app.firstWindow();
     page.on("pageerror", (error) => pageErrors.push(error.message));
+    const workers = [];
+    page.on("worker", (worker) => workers.push(worker.url()));
     await ensureTestSession(page, "brain-acceptance-user");
 
     const noteA = [
@@ -147,6 +149,9 @@ test("import, draft, link, restore and research diff stay reviewable", async () 
     await createNote(page, "Knowledge review", noteB, "snapshot saves the previous body");
 
     const nav = await goToBrain(page);
+    await expect
+      .poll(() => workers.some((url) => url.includes("knowledge-worker.js")), { timeout: 15000 })
+      .toBeTruthy();
     await nav.getByRole("button", { name: /Sources/ }).click();
     await page.getByRole("button", { name: "Paste conversation" }).click();
 
@@ -250,6 +255,84 @@ test("import, draft, link, restore and research diff stay reviewable", async () 
     await expect(page.getByRole("dialog", { name: "Restore this snapshot?" })).toBeVisible();
     await page.getByRole("button", { name: "Restore note" }).click();
     await waitForCachedContentMissing(page, "Local-first architecture", "## Research update");
+
+    expect(pageErrors).toEqual([]);
+  } finally {
+    if (app) await app.close();
+    fs.rmSync(profileDir, { recursive: true, force: true });
+  }
+});
+
+test("legacy knowledge data migrates into encrypted account storage", async () => {
+  test.setTimeout(90000);
+  const profileDir = fs.mkdtempSync(path.join(os.tmpdir(), "nts-brain-migration-"));
+  const apiMock = new KnowledgeApiMock();
+  const pageErrors = [];
+  let app;
+  try {
+    ({ app } = await launchApp(profileDir, apiMock));
+    const page = await app.firstWindow();
+    page.on("pageerror", (error) => pageErrors.push(error.message));
+    await ensureTestSession(page, "brain-migration-user");
+    const accountKey = "brain-migration-user@example.invalid";
+    const legacyKey = `nts_brain_ia_v1:${accountKey}`;
+
+    await page.evaluate(
+      ({ key, storage }) => localStorage.setItem(key, storage),
+      {
+        key: legacyKey,
+        storage: JSON.stringify({
+          version: 1,
+          sources: [
+            {
+              id: "legacy-source",
+              kind: "conversation",
+              title: "Legacy imported source",
+              origin: "legacy",
+              provider: "Manual",
+              content: "Legacy conversation content that should migrate into encrypted storage.",
+              capturedAt: 1,
+              hash: "legacy-hash",
+              redactions: 0,
+            },
+          ],
+          suggestions: [],
+          versions: [],
+          research: [],
+          runs: [],
+          activity: [],
+          chat: [],
+          automations: [],
+          reviewed: {},
+          settings: {
+            excludeNoteIds: [],
+            redactSecrets: true,
+            ollama: { enabled: false, url: "http://127.0.0.1:11434", model: "llama3.2" },
+          },
+        }),
+      },
+    );
+    await page.reload();
+    await expect(page.getByRole("link", { name: /All Notes/ })).toBeVisible();
+
+    const nav = await goToBrain(page);
+    await nav.getByRole("button", { name: /Sources/ }).click();
+    await expect(page.getByText("Legacy imported source", { exact: true })).toBeVisible();
+
+    await expect
+      .poll(
+        () =>
+          page.evaluate(async (key) => {
+            const result = await window.api.loadKnowledgeStore(key);
+            return result?.ok && result?.found ? result.data || "" : "";
+          }, accountKey),
+        { timeout: 15000 },
+      )
+      .toContain("Legacy imported source");
+
+    await expect
+      .poll(() => page.evaluate((key) => localStorage.getItem(key), legacyKey), { timeout: 15000 })
+      .toBeNull();
 
     expect(pageErrors).toEqual([]);
   } finally {

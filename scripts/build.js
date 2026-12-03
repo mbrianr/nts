@@ -16,6 +16,7 @@ const devBuild =
 async function buildAll(watch = false) {
   const entries = [
     { in: "src/renderer/index.tsx", out: "src/renderer/index.js" },
+    { in: "src/renderer/knowledge-worker.ts", out: "src/renderer/knowledge-worker.js" },
   ];
 
   const copyIcons = () => {

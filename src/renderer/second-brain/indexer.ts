@@ -84,6 +84,7 @@ function emptyIndex(): KnowledgeIndex {
     docs: [],
     byId: new Map(),
     chunks: [],
+    chunksByDoc: new Map(),
     conceptsByDoc: new Map(),
     concepts: new Map(),
     relations: new Map(),
@@ -284,6 +285,9 @@ export function buildIndex(docs: KnowledgeDoc[], options: BuildIndexOptions = {}
         termCounts,
       };
       index.chunks.push(chunk);
+      const docChunks = index.chunksByDoc.get(doc.id);
+      if (docChunks) docChunks.push(chunk);
+      else index.chunksByDoc.set(doc.id, [chunk]);
     });
 
     extractPhrases(doc, phraseStats);

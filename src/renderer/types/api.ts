@@ -9,6 +9,20 @@ export interface WindowAPI {
   getOAuthToken: () => Promise<string | null>;
   clearAuthToken: () => string | null;
 
+  // Knowledge workspace, encrypted by the main process
+  loadKnowledgeStore: (accountKey: string) => Promise<{
+    ok: boolean;
+    found?: boolean;
+    data?: string;
+    bytes?: number;
+    error?: string;
+  }>;
+  saveKnowledgeStore: (
+    accountKey: string,
+    data: string,
+  ) => Promise<{ ok: boolean; bytes: number; error?: string }>;
+  clearKnowledgeStore: (accountKey: string) => Promise<{ ok: boolean; error?: string }>;
+
   //cache
   getCachedData: () => { notes: Note[]; folders: Folder[] } | null;
   setCachedData: (data: { notes: Note[]; folders: Folder[] }) => void;
