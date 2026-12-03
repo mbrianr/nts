@@ -23,6 +23,8 @@ tests/*
 tests/offline/*
 !tests/offline/*.spec.js
 !tests/offline/*.test.js
+!tests/second-brain/
+!tests/second-brain/*.ts
 test-results/
 playwright.config.ts
 playwright-report/
