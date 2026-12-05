@@ -1,5 +1,6 @@
 import React, { useMemo, useRef, useState } from "react";
 import type { SecondBrainApi, ImportFile } from "../../../second-brain/useSecondBrain";
+import { parseImportedFile, sliceSource, type ParsedFile } from "../../../second-brain/importers";
 import { formatBytes, formatDate } from "../../../second-brain/ids";
 import { Badge, EmptyState, Modal, Panel } from "../shared";
 
@@ -21,6 +22,10 @@ export default function SourcesView({ brain }: Props) {
   const [pasted, setPasted] = useState("");
   const [previewId, setPreviewId] = useState<string | null>(null);
   const [deleteId, setDeleteId] = useState<string | null>(null);
+  const [pending, setPending] = useState<ParsedFile[] | null>(null);
+  const [selected, setSelected] = useState<Record<string, boolean>>({});
+  const [ranges, setRanges] = useState<Record<string, { from: number; to: number }>>({});
+  const [rejected, setRejected] = useState<string[]>([]);
 
   const sources = brain.store.sources;
   const inboxCount = sources.filter((source) => !source.processedAt).length;
@@ -41,21 +46,106 @@ export default function SourcesView({ brain }: Props) {
   const preview = sources.find((source) => source.id === previewId) ?? null;
   const deleting = sources.find((source) => source.id === deleteId) ?? null;
 
+  const keyOf = (fileIndex: number, sourceIndex: number) => `${fileIndex}::${sourceIndex}`;
+
+  const buildPayloads = (files: ParsedFile[], includeAll = false): ImportFile[] => {
+    const payloads: ImportFile[] = [];
+    files.forEach((file, fileIndex) => {
+      file.sources.forEach((source, sourceIndex) => {
+        const key = keyOf(fileIndex, sourceIndex);
+        if (!includeAll && selected[key] === false) return;
+        const range = ranges[key];
+        const sliced = source.messages.length
+          ? sliceSource(source, range?.from ?? 1, range?.to ?? source.messages.length)
+          : source;
+        payloads.push({
+          name: file.fileName,
+          text: sliced.content,
+          title: sliced.title,
+          kind: sliced.kind,
+          origin: sliced.origin,
+          provider: sliced.provider,
+          fileType: sliced.fileType,
+          capturedAt: sliced.capturedAt,
+        });
+      });
+    });
+    return payloads;
+  };
+
+  const setRange = (key: string, edge: "from" | "to", value: number, total: number) => {
+    setRanges((previous) => {
+      const current = previous[key] ?? { from: 1, to: total };
+      const safe = Number.isFinite(value) ? Math.trunc(value) : current[edge];
+      const next =
+        edge === "from"
+          ? { from: Math.min(Math.max(1, safe), current.to), to: current.to }
+          : { from: current.from, to: Math.max(current.from, Math.min(total, safe)) };
+      return { ...previous, [key]: next };
+    });
+  };
+
   const importFromFiles = async (files: FileList | File[]) => {
     const list = Array.from(files);
     if (!list.length) return;
     setImporting(true);
+    const parsed: ParsedFile[] = [];
+    const skipped: string[] = [];
     try {
-      const payloads: ImportFile[] = [];
       for (const file of list) {
-        if (file.size > 2_000_000) continue;
-        const text = await file.text();
-        payloads.push({ name: file.name, text });
+        const isJson = /\.json$/i.test(file.name);
+        if (file.size > (isJson ? 8_000_000 : 2_000_000)) {
+          skipped.push(`${file.name}: too large (max ${isJson ? "8 MB" : "2 MB"}).`);
+          continue;
+        }
+        parsed.push(parseImportedFile({ name: file.name, text: await file.text() }));
       }
-      await brain.importFiles(payloads);
     } finally {
       setImporting(false);
       if (fileInputRef.current) fileInputRef.current.value = "";
+    }
+
+    const needsReview =
+      skipped.length > 0 ||
+      parsed.some(
+        (file) =>
+          !!file.error ||
+          !!file.unsupported ||
+          file.sources.some((source) => source.kind === "conversation"),
+      );
+
+    if (!needsReview) {
+      await brain.importFiles(buildPayloads(parsed, true));
+      return;
+    }
+
+    const nextSelected: Record<string, boolean> = {};
+    const nextRanges: Record<string, { from: number; to: number }> = {};
+    parsed.forEach((file, fileIndex) => {
+      file.sources.forEach((source, sourceIndex) => {
+        const key = keyOf(fileIndex, sourceIndex);
+        nextSelected[key] = true;
+        if (source.messages.length) nextRanges[key] = { from: 1, to: source.messages.length };
+      });
+    });
+    setSelected(nextSelected);
+    setRanges(nextRanges);
+    setRejected(skipped);
+    setPending(parsed);
+  };
+
+  const confirmImport = async () => {
+    if (!pending) return;
+    const payloads = buildPayloads(pending);
+    setImporting(true);
+    try {
+      if (payloads.length) await brain.importFiles(payloads);
+    } finally {
+      setImporting(false);
+      setPending(null);
+      setSelected({});
+      setRanges({});
+      setRejected([]);
     }
   };
 
@@ -96,7 +186,10 @@ export default function SourcesView({ brain }: Props) {
       </div>
 
       <div className="sb-grid-2 sb-grid-2-even">
-        <Panel title="Import a file" subtitle="Markdown, TXT, CSV, JSON or logs. One source per file.">
+        <Panel
+          title="Import a file"
+          subtitle="Markdown, TXT, CSV, logs, or ChatGPT/Claude conversation exports. One source per file."
+        >
           <label
             className={`sb-dropzone${dragActive ? " is-drag" : ""}${importing ? " is-busy" : ""}`}
             onDragOver={(event) => {
@@ -114,14 +207,17 @@ export default function SourcesView({ brain }: Props) {
               ref={fileInputRef}
               type="file"
               multiple
-              accept=".md,.markdown,.txt,.json,.csv,.log,.yaml,.yml"
+              accept=".md,.markdown,.txt,.json,.csv,.tsv,.log,.yaml,.yml,.pdf,.docx,.doc,.xlsx,.xls,.pptx"
               onChange={(event) => event.target.files && void importFromFiles(event.target.files)}
             />
             <span className="sb-dropzone-icon" aria-hidden="true">
               ⇩
             </span>
             <strong>{importing ? "Importing…" : "Drop files here or click to choose"}</strong>
-            <span>Secrets are redacted before storage when that setting is on. Max ~400k characters per file.</span>
+            <span>
+              Secrets are redacted before storage when that setting is on. Conversations can be limited to a message range
+              before importing.
+            </span>
           </label>
         </Panel>
 
@@ -141,6 +237,10 @@ export default function SourcesView({ brain }: Props) {
             <li>
               The Importer drafts a Markdown note from a source. Nothing is created until you accept the draft in
               Review.
+            </li>
+            <li>
+              ChatGPT and Claude exports are split into conversations, and each one can be imported whole or from a
+              chosen message range. PDF, DOCX and XLSX are refused until a text extractor exists.
             </li>
             <li>
               Deleting a source removes its text, citations and suggestions. Notes are never deleted from here.
@@ -198,6 +298,92 @@ export default function SourcesView({ brain }: Props) {
           </p>
         </Panel>
       )}
+
+      <Modal
+        open={pending !== null}
+        wide
+        title="Review import"
+        subtitle="Choose what goes into the inbox. Conversations can be limited to a message range; documents are indexed whole."
+        onClose={() => setPending(null)}
+        footer={
+          <>
+            <button type="button" className="sb-btn" onClick={() => setPending(null)}>
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="sb-btn sb-btn-primary"
+              onClick={() => void confirmImport()}
+              disabled={importing || (pending ? buildPayloads(pending).length : 0) === 0}
+            >
+              Import {pending ? buildPayloads(pending).length : 0}
+            </button>
+          </>
+        }
+      >
+        {rejected.length > 0 && <p className="sb-fineprint">{rejected.join(" ")}</p>}
+        {pending?.length === 0 && rejected.length === 0 && <p className="sb-fineprint">Nothing to import.</p>}
+        <div className="sb-import-review">
+          {pending?.map((file, fileIndex) => (
+            <div className="sb-import-file" key={`${file.fileName}-${fileIndex}`}>
+              <div className="sb-eyebrow">
+                {file.label} · {file.fileName}
+              </div>
+              {file.error && <p className="sb-fineprint">{file.error}</p>}
+              {file.unsupported && <p className="sb-fineprint">{file.unsupported}</p>}
+              {file.sources.map((source, sourceIndex) => {
+                const key = keyOf(fileIndex, sourceIndex);
+                const total = source.messages.length;
+                const range = ranges[key] ?? { from: 1, to: total };
+                const checked = selected[key] !== false;
+                return (
+                  <label className="sb-import-row" key={key}>
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={(event) =>
+                        setSelected((previous) => ({ ...previous, [key]: event.target.checked }))
+                      }
+                    />
+                    <span className="sb-import-title">
+                      <strong>{source.title}</strong>
+                      <small>
+                        {source.kind}
+                        {total > 0 ? ` · ${total} messages` : ` · ${source.content.length} characters`}
+                        {source.provider ? ` · ${source.provider}` : ""}
+                        {source.capturedAt ? ` · ${formatDate(source.capturedAt)}` : ""}
+                      </small>
+                    </span>
+                    {total > 0 && (
+                      <span className="sb-import-range">
+                        <input
+                          type="number"
+                          min={1}
+                          max={total}
+                          value={range.from}
+                          disabled={!checked}
+                          aria-label={`First message of ${source.title}`}
+                          onChange={(event) => setRange(key, "from", Number(event.target.value), total)}
+                        />
+                        <span>to</span>
+                        <input
+                          type="number"
+                          min={1}
+                          max={total}
+                          value={range.to}
+                          disabled={!checked}
+                          aria-label={`Last message of ${source.title}`}
+                          onChange={(event) => setRange(key, "to", Number(event.target.value), total)}
+                        />
+                      </span>
+                    )}
+                  </label>
+                );
+              })}
+            </div>
+          ))}
+        </div>
+      </Modal>
 
       <Panel
         title="Imported sources"

@@ -137,6 +137,13 @@ export interface StorageInfo {
 export interface ImportFile {
   name: string;
   text: string;
+  /** Provenance overrides for a parsed conversation or an exported note. */
+  title?: string;
+  kind?: "conversation" | "document";
+  origin?: string;
+  provider?: string;
+  fileType?: string;
+  capturedAt?: number;
 }
 
 export interface SuggestionPreview {
@@ -1439,25 +1446,31 @@ export function useSecondBrain(options: UseSecondBrainOptions): SecondBrainApi {
       const incoming: BrainSource[] = [];
       for (const file of files) {
         if (!file.text.trim()) continue;
-        if (file.text.length > 400_000) {
-          onToast?.(`“${file.name}” is too large (max ~400k characters).`, "error");
+        const kind = file.kind ?? "document";
+        const maxLength = kind === "conversation" ? 1_000_000 : 400_000;
+        if (file.text.length > maxLength) {
+          onToast?.(
+            `“${file.name}” is too large (max ~${kind === "conversation" ? "1M" : "400k"} characters).`,
+            "error",
+          );
           continue;
         }
         const redaction = settings.redactSecrets ? redactSecrets(file.text) : { text: file.text, count: 0 };
         const hash = contentHash(redaction.text);
         if (existing.has(hash)) continue;
         existing.add(hash);
-        const title = file.name.replace(/\.[^.]+$/, "") || file.name;
+        const title = file.title?.trim() || file.name.replace(/\.[^.]+$/, "") || file.name;
         incoming.push({
           id: uid("src"),
-          kind: "document",
+          kind,
           title,
-          origin: file.name,
+          origin: file.origin?.trim() || file.name,
+          provider: file.provider,
           content: redaction.text,
-          capturedAt: Date.now(),
+          capturedAt: file.capturedAt ?? Date.now(),
           hash,
           redactions: redaction.count,
-          fileType: file.name.split(".").pop()?.toLowerCase(),
+          fileType: file.fileType ?? file.name.split(".").pop()?.toLowerCase(),
         });
       }
       if (!incoming.length) {

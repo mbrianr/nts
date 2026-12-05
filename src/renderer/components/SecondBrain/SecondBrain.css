@@ -3454,3 +3454,88 @@ i.sb-node-note {
 		min-height: 340px;
 	}
 }
+
+/* ---------- Import review ----------------------------------------------- */
+
+.sb-import-review {
+	display: flex;
+	flex-direction: column;
+	gap: 14px;
+}
+
+.sb-import-file {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	padding-bottom: 12px;
+	border-bottom: 1px solid #2c2c2c;
+}
+
+.sb-import-file:last-child {
+	padding-bottom: 0;
+	border-bottom: none;
+}
+
+.sb-import-row {
+	display: grid;
+	grid-template-columns: 18px minmax(0, 1fr) auto;
+	align-items: center;
+	gap: 10px;
+	padding: 7px 9px;
+	background: #1a1a1a;
+	border: 1px solid #303030;
+	border-radius: 2px;
+	cursor: pointer;
+}
+
+.sb-import-row input[type="checkbox"] {
+	width: 14px;
+	height: 14px;
+	margin: 0;
+	accent-color: #4f89c4;
+}
+
+.sb-import-title {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	min-width: 0;
+}
+
+.sb-import-title strong {
+	font-size: 12.5px;
+	font-weight: 600;
+	color: #e3e3e3;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.sb-import-title small {
+	font-size: 11px;
+	color: #858585;
+}
+
+.sb-import-range {
+	display: flex;
+	align-items: center;
+	gap: 5px;
+	font-size: 11px;
+	color: #858585;
+}
+
+.sb-import-range input {
+	width: 62px;
+	padding: 4px 6px;
+	background: #141414;
+	border: 1px solid #363636;
+	border-radius: 2px;
+	color: #e3e3e3;
+	font: inherit;
+	font-size: 11.5px;
+}
+
+.sb-import-range input:focus {
+	border-color: #4f89c4;
+	outline: none;
+}
