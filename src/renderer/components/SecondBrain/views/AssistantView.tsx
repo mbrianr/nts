@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { SecondBrainApi } from "../../../second-brain/useSecondBrain";
 import { timeAgo } from "../../../second-brain/ids";
+import { AI_PROVIDER_LABEL, AI_PROVIDER_ORDER } from "../../../second-brain/ai";
 import { truncate } from "../../../second-brain/text";
 import { Badge, EmptyState, MarkdownLite, Panel } from "../shared";
 import type { TabKey } from "../tab";
@@ -47,8 +48,12 @@ export default function AssistantView({ brain, seed, onSeedConsumed, onGoToTab }
     void brain.ask(value, scope);
   };
 
-  const provider = brain.store.settings.ollama.enabled
-    ? `Ollama · ${brain.store.settings.ollama.model || "no model"}`
+  const ai = brain.store.settings.ai;
+  const enabledProviders = AI_PROVIDER_ORDER.filter(
+    (id) => ai[id].enabled && (id === "ollama" || ai.allowCloud),
+  );
+  const provider = enabledProviders.length
+    ? enabledProviders.map((id) => AI_PROVIDER_LABEL[id]).join(" → ")
     : "Local engine";
 
   return (
@@ -60,7 +65,7 @@ export default function AssistantView({ brain, seed, onSeedConsumed, onGoToTab }
             <h2 className="sb-page-title">Ask your knowledge base</h2>
           </div>
           <div className="sb-chat-toolbar-meta">
-            <Badge tone={brain.store.settings.ollama.enabled ? "accent" : "local"}>{provider}</Badge>
+            <Badge tone={enabledProviders.length ? "accent" : "local"}>{provider}</Badge>
             <span>
               {index ? `${index.health.notes} notes · ${index.health.sources} sources` : "Indexing…"}
             </span>
@@ -98,7 +103,7 @@ export default function AssistantView({ brain, seed, onSeedConsumed, onGoToTab }
               <ul className="sb-chat-facts">
                 <li>Every answer cites the notes it used.</li>
                 <li>If retrieval finds nothing, it says so instead of guessing.</li>
-                <li>Nothing leaves this computer unless you enable loopback Ollama yourself.</li>
+                <li>Only the cited passages leave this computer, and only if you enable a cloud provider.</li>
               </ul>
             </div>
           ) : (
@@ -109,9 +114,17 @@ export default function AssistantView({ brain, seed, onSeedConsumed, onGoToTab }
                   <span>·</span>
                   <time>{timeAgo(message.at)}</time>
                   {message.role === "assistant" && message.provider && (
-                    <Badge tone={message.provider === "ollama" ? "accent" : "local"}>
-                      {message.provider === "ollama" ? "Ollama" : "Local retrieval"}
+                    <Badge tone={message.provider === "local" ? "local" : "accent"}>
+                      {message.provider === "local"
+                        ? "Local retrieval"
+                        : `${AI_PROVIDER_LABEL[message.provider]}${message.model ? ` · ${message.model}` : ""}`}
                     </Badge>
+                  )}
+                  {message.role === "assistant" && message.fallbackFrom && (
+                    <span className="sb-fineprint">
+                      fallback from {AI_PROVIDER_LABEL[message.fallbackFrom]}
+                      {message.fallbackReason ? ` · ${message.fallbackReason}` : ""}
+                    </span>
                   )}
                 </div>
                 {message.role === "assistant" ? (
@@ -119,11 +132,7 @@ export default function AssistantView({ brain, seed, onSeedConsumed, onGoToTab }
                 ) : (
                   <p className="sb-msg-text">{message.text}</p>
                 )}
-                {message.error && (
-                  <p className="sb-inline-warning">
-                    {message.error} Falling back to local excerpts; no cloud provider was used.
-                  </p>
-                )}
+                {message.error && <p className="sb-inline-warning">{message.error}</p>}
                 {message.citations && message.citations.length > 0 && (
                   <div className="sb-citations">
                     <span className="sb-citations-title">Sources</span>
@@ -223,8 +232,8 @@ export default function AssistantView({ brain, seed, onSeedConsumed, onGoToTab }
       <aside className="sb-rail">
         <Panel title="How it answers" className="sb-rail-panel">
           <p className="sb-rail-text">
-            Passages are ranked with a local BM25 index. The answer quotes those passages and links them back to the
-            notes. Conversely, if evidence is missing, the assistant says so.
+            Passages are ranked with a local BM25 index. When a provider is configured, only those passages and the
+            recent turns are sent. The answer cites its sources; if evidence is missing, it says so.
           </p>
           <button type="button" className="sb-link-btn" onClick={() => onGoToTab("settings")}>
             Provider settings
@@ -257,8 +266,8 @@ export default function AssistantView({ brain, seed, onSeedConsumed, onGoToTab }
 
         <Panel title="Privacy" className="sb-rail-panel">
           <p className="sb-rail-text">
-            Retrieval, ranking and citations run in this window. The optional Ollama provider only accepts loopback
-            URLs; NTS never sends notes to a hosted AI service.
+            Retrieval, ranking and citations run in this window. Gemini and OpenRouter are used only after you allow
+            cloud providers; Ollama only accepts loopback URLs. The provider and model are shown on every answer.
           </p>
         </Panel>
       </aside>

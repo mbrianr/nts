@@ -2498,6 +2498,257 @@
 	overflow-wrap: anywhere;
 }
 
+/* ---------- Integrations ------------------------------------------------ */
+
+.sb-integration-command {
+	margin: 10px 0;
+	padding: 11px;
+	background: #171717;
+	border: 1px solid #2d2d2d;
+	color: #d4d4d4;
+	font-family: var(--font-monospace, "Consolas", "Menlo", monospace);
+	font-size: 12px;
+	line-height: 1.7;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+.sb-integration-permissions {
+	display: grid;
+	gap: 8px;
+	margin-bottom: 12px;
+}
+
+.sb-integration-select {
+	min-width: 150px;
+	padding: 6px 8px;
+	background: #1b1b1b;
+	border: 1px solid #333;
+	color: #d0d0d0;
+	font: inherit;
+	font-size: 12px;
+}
+
+.sb-thread-list {
+	list-style: none;
+	margin: 8px 0 0;
+	padding: 0;
+	display: grid;
+	gap: 5px;
+	max-height: 420px;
+	overflow: auto;
+}
+
+.sb-thread-row {
+	display: flex;
+	flex-direction: column;
+	gap: 3px;
+	width: 100%;
+	padding: 9px 10px;
+	text-align: left;
+	background: #1d1d1d;
+	border: 1px solid #2c2c2c;
+	color: #d2d2d2;
+	cursor: pointer;
+}
+
+.sb-thread-row:hover,
+.sb-thread-row.is-selected {
+	background: #242424;
+	border-color: #4b4b4b;
+}
+
+.sb-thread-title {
+	font-size: 12px;
+	font-weight: 600;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.sb-thread-meta {
+	font-size: 10px;
+	color: #8f8f8f;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.sb-ai-grid {
+	display: grid;
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+	gap: 10px;
+	margin-top: 12px;
+}
+
+.sb-ai-card {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+	padding: 14px;
+	background: #1f1f1f;
+	border: 1px solid #2e2e2e;
+	min-width: 0;
+}
+
+.sb-ai-card-head {
+	display: flex;
+	align-items: flex-start;
+	justify-content: space-between;
+	gap: 8px;
+}
+
+.sb-ai-card-head h3 {
+	margin: 0 0 2px;
+	font-size: 13px;
+}
+
+.sb-ai-card .sb-fineprint {
+	margin: 0;
+}
+
+.sb-ai-toggles {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 10px;
+	margin: 12px 0;
+}
+
+.sb-ai-order {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	gap: 8px;
+	padding: 10px 0;
+	border-top: 1px solid #2e2e2e;
+	border-bottom: 1px solid #2e2e2e;
+}
+
+.sb-ai-order strong {
+	font-size: 12px;
+	letter-spacing: 0.02em;
+}
+
+.sb-key-box {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	padding-top: 8px;
+	border-top: 1px solid #2e2e2e;
+}
+
+.sb-key-box input {
+	width: 100%;
+}
+
+.sb-manual-model {
+	display: flex;
+	flex-direction: column;
+	gap: 7px;
+	padding: 10px 0;
+	border-bottom: 1px solid #2e2e2e;
+}
+
+.sb-manual-model label {
+	max-width: 560px;
+}
+
+.sb-manual-head {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: 8px;
+}
+
+.sb-manual-list {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+
+.sb-manual-row {
+	display: grid;
+	grid-template-columns: 22px minmax(0, 1fr) auto;
+	align-items: center;
+	gap: 8px;
+	padding: 8px;
+	background: #1f1f1f;
+	border: 1px solid #2e2e2e;
+	min-width: 0;
+}
+
+.sb-manual-index {
+	font-size: 11px;
+	color: #7f7f7f;
+	text-align: center;
+}
+
+.sb-manual-meta {
+	display: flex;
+	flex-direction: column;
+	gap: 1px;
+	min-width: 0;
+}
+
+.sb-manual-meta strong {
+	font-size: 12px;
+}
+
+.sb-manual-meta span {
+	font-size: 11px;
+	color: #a8a8a8;
+	overflow-wrap: anywhere;
+}
+
+.sb-manual-row .sb-ai-download {
+	grid-column: 2 / -1;
+	padding-top: 6px;
+}
+
+.sb-manual-row .sb-row-actions {
+	gap: 4px;
+}
+
+.sb-ai-download {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	padding-top: 8px;
+	border-top: 1px solid #2e2e2e;
+}
+
+.sb-ai-download-progress {
+	display: flex;
+	flex-direction: column;
+	gap: 5px;
+	font-size: 11px;
+	color: #a8a8a8;
+}
+
+.sb-ai-download-progress progress {
+	width: 100%;
+	height: 6px;
+	accent-color: #9b8cff;
+}
+
+.sb-ai-download-progress .sb-inline-warning {
+	margin: 0;
+}
+
+.sb-ollama-catalog-note {
+	grid-column: 1 / -1;
+}
+
+@media (max-width: 1100px) {
+	.sb-ai-grid,
+	.sb-ai-toggles {
+		grid-template-columns: 1fr;
+	}
+}
+
 /* ---------- Agents ------------------------------------------------------ */
 
 .sb-agent-grid {

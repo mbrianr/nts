@@ -1,4 +1,13 @@
 import { Note, Folder, ProgressData } from "./models";
+import type {
+  AiChatPayload,
+  AiKeyStatus,
+  AiResult,
+  AiTestResult,
+  OllamaPullProgress,
+  OllamaPullResult,
+} from "../second-brain/ai";
+import type { AiProviderId } from "../second-brain/types";
 
 export interface WindowAPI {
   isDev: boolean;
@@ -22,6 +31,25 @@ export interface WindowAPI {
     data: string,
   ) => Promise<{ ok: boolean; bytes: number; error?: string }>;
   clearKnowledgeStore: (accountKey: string) => Promise<{ ok: boolean; error?: string }>;
+
+  // AI providers, mediated by the main process
+  aiKeysStatus: (accountKey: string) => Promise<AiKeyStatus>;
+  aiSaveSettings: (accountKey: string, settings: unknown) => Promise<{ ok: boolean; error?: string }>;
+  aiSetKey: (accountKey: string, provider: "gemini" | "openrouter", key: string) => Promise<AiKeyStatus>;
+  aiClearKey: (accountKey: string, provider: "gemini" | "openrouter") => Promise<AiKeyStatus>;
+  aiTest: (accountKey: string, provider: AiProviderId, settings: unknown) => Promise<AiTestResult>;
+  aiListModels: (accountKey: string, provider: AiProviderId, settings: unknown) => Promise<AiTestResult>;
+  aiOllamaPull: (
+    accountKey: string,
+    settings: unknown,
+    model: string,
+    requestId: string,
+  ) => Promise<OllamaPullResult>;
+  aiOllamaPullCancel: (accountKey: string, requestId: string) => Promise<{ ok: boolean; error?: string }>;
+  onOllamaPullProgress: (callback: (progress: OllamaPullProgress) => void) => () => void;
+  aiChat: (payload: AiChatPayload) => Promise<AiResult>;
+  aiCancel: (accountKey: string, requestId: string) => Promise<{ ok: boolean; error?: string }>;
+  aiUsage: (accountKey: string) => Promise<{ ok: boolean; events?: unknown[]; days?: Record<string, unknown>; error?: string }>;
 
   //cache
   getCachedData: () => { notes: Note[]; folders: Folder[] } | null;

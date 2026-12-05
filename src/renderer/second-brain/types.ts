@@ -167,7 +167,7 @@ export interface NoteVersion {
 }
 
 export type ResearchPriority = "low" | "normal" | "high";
-export type ResearchStatus = "queued" | "dispatched" | "completed" | "canceled";
+export type ResearchStatus = "queued" | "running" | "dispatched" | "completed" | "failed" | "canceled";
 export type ResearchProposalMode = "append" | "replace";
 
 export interface ResearchProposal {
@@ -198,6 +198,11 @@ export interface ResearchTask {
   brief: string;
   result?: string;
   proposal?: ResearchProposal;
+  provider?: AiProviderId;
+  model?: string;
+  error?: string;
+  startedAt?: number;
+  finishedAt?: number;
 }
 
 export interface AgentRun {
@@ -243,7 +248,11 @@ export interface ChatMessage {
   text: string;
   at: number;
   citations?: Citation[];
-  provider?: "local" | "ollama";
+  provider?: "local" | AiProviderId;
+  model?: string;
+  fallbackFrom?: AiProviderId;
+  fallbackReason?: string;
+  usage?: { inputTokens?: number; outputTokens?: number };
   pending?: boolean;
   error?: string;
 }
@@ -256,14 +265,32 @@ export interface Automation {
   lastRunAt?: number;
 }
 
+export type AiProviderId = "gemini" | "openrouter" | "ollama";
+export type AiMode = "auto" | "manual";
+
+export interface AiManualModel {
+  provider: AiProviderId;
+  model: string;
+}
+
+export interface AiSettings {
+  mode: AiMode;
+  /** Kept for old saved settings; manual mode now uses manualModels. */
+  manualProvider: AiProviderId;
+  manualModels: AiManualModel[];
+  fallback: boolean;
+  /** Explicit consent to send the selected passages to Gemini or OpenRouter. */
+  allowCloud: boolean;
+  dailyRequestLimit: number;
+  gemini: { enabled: boolean; model: string };
+  openrouter: { enabled: boolean; models: string[] };
+  ollama: { enabled: boolean; url: string; model: string };
+}
+
 export interface BrainSettings {
   excludeNoteIds: number[];
   redactSecrets: boolean;
-  ollama: {
-    enabled: boolean;
-    url: string;
-    model: string;
-  };
+  ai: AiSettings;
 }
 
 export interface BrainStore {

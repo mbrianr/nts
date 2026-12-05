@@ -57,6 +57,29 @@ contextBridge.exposeInMainWorld("api", {
     ipcRenderer.invoke("knowledge-save", { accountKey, data }),
   clearKnowledgeStore: (accountKey) => ipcRenderer.invoke("knowledge-clear", accountKey),
 
+  // AI providers: keys stay in the main process; the renderer sends no secrets to logs.
+  aiKeysStatus: (accountKey) => ipcRenderer.invoke("ai-keys-status", { accountKey }),
+  aiSaveSettings: (accountKey, settings) =>
+    ipcRenderer.invoke("ai-save-settings", { accountKey, settings }),
+  aiSetKey: (accountKey, provider, key) => ipcRenderer.invoke("ai-set-key", { accountKey, provider, key }),
+  aiClearKey: (accountKey, provider) => ipcRenderer.invoke("ai-clear-key", { accountKey, provider }),
+  aiTest: (accountKey, provider, settings) =>
+    ipcRenderer.invoke("ai-test", { accountKey, provider, settings }),
+  aiListModels: (accountKey, provider, settings) =>
+    ipcRenderer.invoke("ai-list-models", { accountKey, provider, settings }),
+  aiOllamaPull: (accountKey, settings, model, requestId) =>
+    ipcRenderer.invoke("ai-ollama-pull", { accountKey, settings, model, requestId }),
+  aiOllamaPullCancel: (accountKey, requestId) =>
+    ipcRenderer.invoke("ai-ollama-pull-cancel", { accountKey, requestId }),
+  onOllamaPullProgress: (callback) => {
+    const handler = (event, data) => callback(data);
+    ipcRenderer.on("ai-ollama-pull-progress", handler);
+    return () => ipcRenderer.removeListener("ai-ollama-pull-progress", handler);
+  },
+  aiChat: (payload) => ipcRenderer.invoke("ai-chat", payload),
+  aiCancel: (accountKey, requestId) => ipcRenderer.invoke("ai-cancel", { accountKey, requestId }),
+  aiUsage: (accountKey) => ipcRenderer.invoke("ai-usage", { accountKey }),
+
   //cache
   saveNoteLocally: (note) => {
     try {

@@ -1,6 +1,15 @@
 import React, { useMemo, useState } from "react";
 import type { Note } from "../../../types/models";
-import type { SecondBrainApi } from "../../../second-brain/useSecondBrain";
+import type { SecondBrainApi, AiSettingsPatch } from "../../../second-brain/useSecondBrain";
+import {
+  AI_MODEL_CATALOG,
+  AI_PROVIDER_GROUP_LABEL,
+  AI_PROVIDER_LABEL,
+  AI_PROVIDER_ORDER,
+  isFreeModel,
+  OLLAMA_MODEL_CATALOG,
+} from "../../../second-brain/ai";
+import type { AiProviderId } from "../../../second-brain/types";
 import { formatBytes, timeAgo } from "../../../second-brain/ids";
 import { Badge, Modal, Panel, Toggle } from "../shared";
 
@@ -10,10 +19,35 @@ interface Props {
   accountKey: string;
 }
 
+const PROVIDER_HELP: Record<AiProviderId, string> = {
+  gemini: "Free tier: content may be used to improve Google products. No paid tier is used.",
+  openrouter: "Only models ending in :free are allowed. Free limits are 20 RPM / 50 RPD.",
+  ollama: "Runs on this computer. Install Ollama, then download a 1B, 3B or 8B model here.",
+};
+
+const PROVIDER_KEY_URL: Partial<Record<AiProviderId, string>> = {
+  gemini: "https://aistudio.google.com/apikey",
+  openrouter: "https://openrouter.ai/keys",
+  ollama: "https://ollama.com/download",
+};
+
+function sameOllamaModel(left: string, right: string): boolean {
+  const normalize = (value: string) => (value.endsWith(":latest") ? value.slice(0, -":latest".length) : value);
+  return normalize(left) === normalize(right);
+}
+
 export default function SettingsView({ brain, notes, accountKey }: Props) {
   const [noteQuery, setNoteQuery] = useState("");
   const [confirmClear, setConfirmClear] = useState(false);
+  const [keyDrafts, setKeyDrafts] = useState<{ gemini: string; openrouter: string }>({
+    gemini: "",
+    openrouter: "",
+  });
+  const [savingKey, setSavingKey] = useState<"gemini" | "openrouter" | null>(null);
+  const [manualDraft, setManualDraft] = useState("");
+
   const settings = brain.store.settings;
+  const ai = settings.ai;
   const excluded = settings.excludeNoteIds;
 
   const noteList = useMemo(() => {
@@ -25,83 +59,455 @@ export default function SettingsView({ brain, notes, accountKey }: Props) {
       .slice(0, 200);
   }, [notes, noteQuery]);
 
-  const check = brain.ollamaCheck;
-  const testing = check.state === "checking";
+  const updateAi = (patch: AiSettingsPatch) => brain.updateSettings({ ai: patch });
+
+  const ollamaModels = useMemo(() => {
+    const options = [...OLLAMA_MODEL_CATALOG];
+    const current = ai.ollama.model.trim();
+    if (current && !options.some((option) => option.id === current)) {
+      options.unshift({ provider: "ollama", id: current, label: current });
+    }
+    for (const id of brain.providerChecks.ollama.models) {
+      if (!options.some((option) => sameOllamaModel(option.id, id))) {
+        options.push({ provider: "ollama", id, label: id });
+      }
+    }
+    return options;
+  }, [ai.ollama.model, brain.providerChecks.ollama.models]);
+
+  const currentModelFor = (provider: AiProviderId): string =>
+    provider === "gemini"
+      ? ai.gemini.model
+      : provider === "openrouter"
+        ? ai.openrouter.models[0] ?? ""
+        : ai.ollama.model;
+
+  const manualOptionsFor = (provider: AiProviderId) => {
+    const options = provider === "ollama" ? [...ollamaModels] : [...AI_MODEL_CATALOG[provider]];
+    const add = (id: string) => {
+      const clean = id.trim();
+      if (!clean) return;
+      if (provider === "openrouter" && !isFreeModel(clean)) return;
+      if (options.some((option) => (provider === "ollama" ? sameOllamaModel(option.id, clean) : option.id === clean))) {
+        return;
+      }
+      options.push({ provider, id: clean, label: clean });
+    };
+    if (provider === "openrouter") {
+      ai.openrouter.models.forEach(add);
+    } else {
+      const current = currentModelFor(provider).trim();
+      add(current);
+    }
+    brain.providerChecks[provider].models.forEach(add);
+    return options;
+  };
+
+  const sameManualModel = (provider: AiProviderId, left: string, right: string) =>
+    provider === "ollama" ? sameOllamaModel(left, right) : left === right;
+
+  const addManualModel = (value: string) => {
+    const separator = value.indexOf("::");
+    if (separator < 0) return;
+    const provider = value.slice(0, separator) as AiProviderId;
+    const model = value.slice(separator + 2).trim();
+    if (!AI_PROVIDER_ORDER.includes(provider) || !model) return;
+    if (provider === "openrouter" && !isFreeModel(model)) return;
+    if (ai.manualModels.some((entry) => entry.provider === provider && sameManualModel(provider, entry.model, model))) {
+      setManualDraft("");
+      return;
+    }
+    updateAi({ manualModels: [...ai.manualModels, { provider, model }] });
+    setManualDraft("");
+  };
+
+  const moveManualModel = (index: number, delta: number) => {
+    const target = index + delta;
+    if (target < 0 || target >= ai.manualModels.length) return;
+    const next = [...ai.manualModels];
+    [next[index], next[target]] = [next[target], next[index]];
+    updateAi({ manualModels: next });
+  };
+
+  const removeManualModel = (index: number) => {
+    updateAi({ manualModels: ai.manualModels.filter((_, position) => position !== index) });
+  };
+
+  const renderOllamaDownload = (model: string) => {
+    const progress = brain.ollamaPull?.model === model ? brain.ollamaPull : null;
+    const running = progress?.state === "running" || progress?.state === "canceling";
+    const installed = brain.providerChecks.ollama.models.some((name) => sameOllamaModel(name, model));
+    const percent =
+      progress?.total && progress.total > 0
+        ? Math.min(100, Math.round(((progress.completed ?? 0) / progress.total) * 100))
+        : null;
+    return (
+      <div className="sb-ai-download">
+        <div className="sb-row-actions">
+          <button
+            type="button"
+            className="sb-btn sb-btn-small"
+            onClick={() => void brain.pullOllamaModel(model)}
+            disabled={running || !model}
+          >
+            {running ? "Downloading…" : installed ? "Re-download model" : "Download model"}
+          </button>
+          {installed && <Badge tone="success">Installed</Badge>}
+          <button
+            type="button"
+            className="sb-link-btn"
+            onClick={() => void window.api.openExternal("https://ollama.com/download")}
+          >
+            Install Ollama
+          </button>
+          {running && (
+            <button type="button" className="sb-link-btn" onClick={() => void brain.cancelOllamaPull()}>
+              Cancel
+            </button>
+          )}
+        </div>
+        {progress && (
+          <div className="sb-ai-download-progress">
+            <span>
+              {progress.status || "Working…"}
+              {percent !== null ? ` · ${percent}%` : ""}
+            </span>
+            {percent !== null && <progress value={progress.completed ?? 0} max={progress.total} />}
+            {progress.state === "error" && <span className="sb-inline-warning">{progress.error}</span>}
+            {progress.state === "canceled" && <span className="sb-fineprint">Download cancelled.</span>}
+          </div>
+        )}
+        <span className="sb-fineprint">
+          {installed
+            ? "Installed locally. The model runs on this PC."
+            : "Ollama must be installed and running. The model downloads only when you click."}
+        </span>
+      </div>
+    );
+  };
+
+  const saveKey = async (provider: "gemini" | "openrouter") => {
+    if (!keyDrafts[provider].trim()) return;
+    setSavingKey(provider);
+    const ok = await brain.saveAiKey(provider, keyDrafts[provider]);
+    setSavingKey(null);
+    if (ok) setKeyDrafts((previous) => ({ ...previous, [provider]: "" }));
+  };
+
+  const clearKey = async (provider: "gemini" | "openrouter") => {
+    await brain.clearAiKey(provider);
+    setKeyDrafts((previous) => ({ ...previous, [provider]: "" }));
+  };
+
+  const testProvider = (provider: AiProviderId) => void brain.checkProvider(provider);
+  const refreshModels = (provider: AiProviderId) => void brain.refreshModels(provider);
 
   return (
     <div className="sb-page sb-page-wide">
       <div className="sb-subhead">
         <div>
           <span className="sb-eyebrow">Workspace settings</span>
-          <h2 className="sb-page-title">Privacy & provider</h2>
+          <h2 className="sb-page-title">AI providers & privacy</h2>
           <p className="sb-page-sub">
-            Signed in as {accountKey}. This workspace stores its index and review history per account on this
-            computer.
+            Signed in as {accountKey}. Keys stay in the main process, encrypted with the operating system. The
+            renderer only learns whether a key exists.
           </p>
         </div>
       </div>
 
-      <div className="sb-grid-2 sb-grid-2-even">
-        <Panel
-          title="Local AI provider"
-          subtitle="Optional. The default engine is deterministic and needs no model."
-        >
-          <Toggle
-            checked={settings.ollama.enabled}
-            onChange={(value) => brain.updateSettings({ ollama: { enabled: value } })}
-            label="Use Ollama for chat answers"
-            description="Adds a model-written answer on top of the retrieved passages. Loopback only."
-          />
-          <div className="sb-form sb-form-grid">
-            <label>
-              Endpoint
-              <input
-                value={settings.ollama.url}
-                onChange={(event) => brain.updateSettings({ ollama: { url: event.target.value } })}
-                placeholder="http://127.0.0.1:11434"
-                spellCheck={false}
-              />
-            </label>
-            <label>
-              Model
-              <input
-                list="sb-ollama-models"
-                value={settings.ollama.model}
-                onChange={(event) => brain.updateSettings({ ollama: { model: event.target.value } })}
-                placeholder="llama3.2"
-                spellCheck={false}
-              />
-              <datalist id="sb-ollama-models">
-                {check.models.map((model) => (
-                  <option key={model} value={model} />
-                ))}
-              </datalist>
-            </label>
-          </div>
-          <div className="sb-row-actions">
-            <button type="button" className="sb-btn" onClick={() => void brain.checkOllama()} disabled={testing}>
-              {testing ? "Checking…" : "Test connection"}
-            </button>
-            {check.state === "ok" && <Badge tone="success">Reachable · {check.models.length} models</Badge>}
-            {check.state === "error" && <Badge tone="danger">Not reachable</Badge>}
-          </div>
-          {check.state === "error" && check.error && <p className="sb-inline-warning">{check.error}</p>}
-          {check.state === "ok" && check.models.length > 0 && (
-            <p className="sb-fineprint">Available: {check.models.slice(0, 6).join(", ")}</p>
-          )}
-          <p className="sb-fineprint">
-            NTS refuses non-loopback URLs and does not follow redirects. If the connection is refused, Ollama may need
-            to allow this app's origin (\`OLLAMA_ORIGINS\`). NTS cannot control how your Ollama installation is
-            configured, so check whether that model is local before sending sensitive notes.
-          </p>
-          {!settings.ollama.enabled && (
-            <p className="sb-fineprint">
-              Answers use local retrieval only: the assistant quotes your notes and cites them. Nothing is generated by
-              a model.
-            </p>
-          )}
-        </Panel>
+      <Panel
+        title="AI providers"
+        subtitle="Gemini, OpenRouter and local models (Ollama). Automatic mode walks the free/local catalog; manual mode follows your ordered list."
+      >
+        <div className="sb-form sb-form-grid">
+          <label>
+            Mode
+            <select
+              value={ai.mode}
+              onChange={(event) => updateAi({ mode: event.target.value === "manual" ? "manual" : "auto" })}
+            >
+              <option value="auto">Automatic fallback</option>
+              <option value="manual">Manual model list</option>
+            </select>
+          </label>
+          <label>
+            Daily request guard
+            <input
+              type="number"
+              min={0}
+              max={1000}
+              value={ai.dailyRequestLimit}
+              onChange={(event) => updateAi({ dailyRequestLimit: Number(event.target.value) })}
+            />
+          </label>
+        </div>
 
+        <div className="sb-ai-toggles">
+          <Toggle
+            checked={ai.fallback}
+            onChange={(value) => updateAi({ fallback: value })}
+            label="Automatic fallback"
+            description="Automatic mode tries the next model/provider. Manual mode always follows the list below."
+          />
+          <Toggle
+            checked={ai.allowCloud}
+            onChange={(value) => updateAi({ allowCloud: value })}
+            label="Allow cloud providers"
+            description="Required for Gemini and OpenRouter. Ollama works without this."
+          />
+        </div>
+
+        <div className="sb-ai-order">
+          <span className="sb-eyebrow">Effective order</span>
+          <strong>
+            {ai.mode === "manual"
+              ? `Manual list · ${ai.manualModels.length} model${ai.manualModels.length === 1 ? "" : "s"}`
+              : "Gemini → OpenRouter free → Ollama installed"}
+          </strong>
+          <span className="sb-fineprint">
+            {ai.mode === "manual"
+              ? "Tried from top to bottom; disabled providers, missing keys and cloud consent still apply."
+              : "Uses the Gemini models from your manual list (or the default), then up to 6 OpenRouter models from the live free catalog, then up to 5 installed Ollama models. Paid OpenRouter models are never called."}
+          </span>
+          {brain.lastAi && (
+            <span className="sb-fineprint">
+              Last request: {AI_PROVIDER_LABEL[brain.lastAi.provider]}
+              {brain.lastAi.model ? ` · ${brain.lastAi.model}` : ""} · {timeAgo(brain.lastAi.at)}
+              {brain.lastAi.fallback ? ` · ${brain.lastAi.fallback}` : ""}
+            </span>
+          )}
+        </div>
+
+        {ai.mode === "manual" && (
+          <div className="sb-manual-model">
+            <div className="sb-manual-head">
+              <span className="sb-eyebrow">Manual model order</span>
+              <span className="sb-fineprint">Top to bottom</span>
+            </div>
+            {ai.manualModels.length === 0 ? (
+              <p className="sb-fineprint">Add at least one model below. Manual mode never adds models by itself.</p>
+            ) : (
+              <ol className="sb-manual-list">
+                {ai.manualModels.map((entry, index) => (
+                  <li className="sb-manual-row" key={`${entry.provider}::${entry.model}`}>
+                    <span className="sb-manual-index">{index + 1}</span>
+                    <div className="sb-manual-meta">
+                      <strong>{AI_PROVIDER_LABEL[entry.provider]}</strong>
+                      <span>{entry.model}</span>
+                    </div>
+                    <div className="sb-row-actions">
+                      <button
+                        type="button"
+                        className="sb-btn sb-btn-small"
+                        aria-label={`Move ${entry.model} up`}
+                        disabled={index === 0}
+                        onClick={() => moveManualModel(index, -1)}
+                      >
+                        ↑
+                      </button>
+                      <button
+                        type="button"
+                        className="sb-btn sb-btn-small"
+                        aria-label={`Move ${entry.model} down`}
+                        disabled={index === ai.manualModels.length - 1}
+                        onClick={() => moveManualModel(index, 1)}
+                      >
+                        ↓
+                      </button>
+                      <button
+                        type="button"
+                        className="sb-btn sb-btn-small"
+                        aria-label={`Remove ${entry.model}`}
+                        onClick={() => removeManualModel(index)}
+                      >
+                        Remove
+                      </button>
+                    </div>
+                    {entry.provider === "ollama" && renderOllamaDownload(entry.model)}
+                  </li>
+                ))}
+              </ol>
+            )}
+            <label>
+              Add model
+              <select value={manualDraft} onChange={(event) => addManualModel(event.target.value)}>
+                <option value="">Choose a model…</option>
+                {AI_PROVIDER_ORDER.map((provider) => (
+                  <optgroup key={provider} label={AI_PROVIDER_GROUP_LABEL[provider]}>
+                    {manualOptionsFor(provider).map((option) => (
+                      <option key={`${provider}::${option.id}`} value={`${provider}::${option.id}`}>
+                        {option.label}
+                        {option.size ? ` · ${option.size}` : ""}
+                      </option>
+                    ))}
+                  </optgroup>
+                ))}
+              </select>
+            </label>
+            <p className="sb-fineprint">
+              Manual mode tries only these models, in this order. In automatic mode, the Gemini entries here are tried
+              first. Gemini and OpenRouter use their free tiers; paid OpenRouter models are blocked. Local models can be
+              downloaded from their row.
+            </p>
+          </div>
+        )}
+
+        <div className="sb-ai-grid">
+          {AI_PROVIDER_ORDER.map((provider) => {
+            const config = ai[provider];
+            const check = brain.providerChecks[provider];
+            const hasKey = provider === "ollama" ? true : brain.aiKeys[provider];
+            const isCloud = provider !== "ollama";
+            return (
+              <section className="sb-ai-card" key={provider}>
+                <div className="sb-ai-card-head">
+                  <div>
+                    <h3>{AI_PROVIDER_LABEL[provider]}</h3>
+                    <span className="sb-fineprint">{PROVIDER_HELP[provider]}</span>
+                  </div>
+                  <Badge tone={config.enabled ? (hasKey || !isCloud ? "success" : "warning") : "muted"}>
+                    {config.enabled ? (hasKey || !isCloud ? "Enabled" : "Key needed") : "Disabled"}
+                  </Badge>
+                </div>
+
+                <Toggle
+                  checked={config.enabled}
+                  onChange={(value) => updateAi({ [provider]: { enabled: value } } as AiSettingsPatch)}
+                  label={`Enable ${AI_PROVIDER_LABEL[provider]}`}
+                  description={isCloud ? "Only used when cloud providers are allowed." : "Uses the loopback server."}
+                />
+
+                {provider === "ollama" && (
+                  <div className="sb-form sb-form-grid">
+                    <label>
+                      Endpoint
+                      <input
+                        value={ai.ollama.url}
+                        onChange={(event) => updateAi({ ollama: { url: event.target.value } })}
+                        placeholder="http://127.0.0.1:11434"
+                        spellCheck={false}
+                      />
+                    </label>
+                    <label>
+                      Model
+                      <select
+                        value={ai.ollama.model}
+                        onChange={(event) => updateAi({ ollama: { model: event.target.value } })}
+                      >
+                        {ollamaModels.map((option) => (
+                          <option key={option.id} value={option.id}>
+                            {option.label}
+                            {option.size ? ` · ${option.size}` : ""}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <div className="sb-ollama-catalog-note">
+                      <span className="sb-fineprint">
+                        Catalog: 1B for low-RAM PCs, 3B balanced, 8B better quality. Automatic mode tries all installed
+                        models (this one first, up to 5); downloads use the loopback Ollama server and never leave this
+                        computer.
+                      </span>
+                      {renderOllamaDownload(ai.ollama.model)}
+                    </div>
+                  </div>
+                )}
+
+                {isCloud && (
+                  <div className="sb-key-box">
+                    <span className="sb-eyebrow">
+                      API key ·{" "}
+                      {brain.aiKeys[provider as "gemini" | "openrouter"] ? "saved" : "not set"}
+                    </span>
+                    <input
+                      type="password"
+                      value={keyDrafts[provider as "gemini" | "openrouter"]}
+                      onChange={(event) =>
+                        setKeyDrafts((previous) => ({
+                          ...previous,
+                          [provider]: event.target.value,
+                        }))
+                      }
+                      placeholder={
+                        brain.aiKeys[provider as "gemini" | "openrouter"]
+                          ? "Replace key…"
+                          : "Paste the API key…"
+                      }
+                      autoComplete="off"
+                      spellCheck={false}
+                    />
+                    <div className="sb-row-actions">
+                      <button
+                        type="button"
+                        className="sb-btn sb-btn-small"
+                        onClick={() => void saveKey(provider as "gemini" | "openrouter")}
+                        disabled={
+                          !keyDrafts[provider as "gemini" | "openrouter"].trim() || savingKey === provider
+                        }
+                      >
+                        {savingKey === provider ? "Saving…" : "Save key"}
+                      </button>
+                      <button
+                        type="button"
+                        className="sb-btn sb-btn-small"
+                        onClick={() => void clearKey(provider as "gemini" | "openrouter")}
+                        disabled={!brain.aiKeys[provider as "gemini" | "openrouter"]}
+                      >
+                        Clear
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                <div className="sb-row-actions">
+                  <button
+                    type="button"
+                    className="sb-btn sb-btn-small"
+                    onClick={() => testProvider(provider)}
+                    disabled={check.state === "checking"}
+                  >
+                    {check.state === "checking" ? "Checking…" : "Test connection"}
+                  </button>
+                  <button
+                    type="button"
+                    className="sb-btn sb-btn-small"
+                    onClick={() => refreshModels(provider)}
+                    disabled={check.state === "checking"}
+                  >
+                    Refresh models
+                  </button>
+                  {PROVIDER_KEY_URL[provider] && (
+                    <button
+                      type="button"
+                      className="sb-link-btn"
+                      onClick={() => void window.api.openExternal(PROVIDER_KEY_URL[provider] as string)}
+                    >
+                      {provider === "ollama" ? "Install Ollama" : "Get a key"}
+                    </button>
+                  )}
+                </div>
+
+                {check.state === "ok" && (
+                  <p className="sb-fineprint">
+                    Reachable in {check.latencyMs ?? "?"} ms
+                    {check.models.length ? ` · ${check.models.length} models` : ""}
+                    {check.configured === false ? " · the configured model was not listed" : ""}
+                  </p>
+                )}
+                {check.state === "error" && check.error && <p className="sb-inline-warning">{check.error}</p>}
+              </section>
+            );
+          })}
+        </div>
+
+        <p className="sb-fineprint">
+          Only the retrieved passages and the conversation turns are sent. NTS never sends your whole knowledge base,
+          and it does not use a provider you have not enabled. If all providers fail, the local extractive answer is
+          shown and the error is kept in the message.
+        </p>
+      </Panel>
+
+      <div className="sb-grid-2 sb-grid-2-even">
         <Panel title="Privacy & scope" subtitle="What the engine is allowed to read.">
           <Toggle
             checked={settings.redactSecrets}
@@ -150,9 +556,7 @@ export default function SettingsView({ brain, notes, accountKey }: Props) {
             <p className="sb-fineprint">Showing the first 200 notes. Use search to find a specific one.</p>
           )}
         </Panel>
-      </div>
 
-      <div className="sb-grid-2 sb-grid-2-even">
         <Panel title="Knowledge store" subtitle="Local data for this account.">
           <dl className="sb-def-list sb-def-inline">
             <div>
@@ -186,29 +590,13 @@ export default function SettingsView({ brain, notes, accountKey }: Props) {
           </div>
           <p className="sb-fineprint">
             Clearing removes imported sources, review decisions, research briefs, snapshots and the assistant history
-            for this account. Notes are not touched. This workspace keeps its data in the app's local account storage;
-            it is not a separate encrypted vault, so exclude sensitive notes from the index.
-          </p>
-        </Panel>
-
-        <Panel title="Freebuff research" subtitle="A brief, not an integration.">
-          <ol className="sb-steps">
-            <li>Create a brief in Research, from a gap or from scratch.</li>
-            <li>Copy it into Freebuff Desktop and run it with its own tools and models.</li>
-            <li>Paste the result back; NTS stores it as a draft note for review.</li>
-          </ol>
-          <p className="sb-fineprint">
-            This workspace does not call Freebuff, read Freebuff conversations, or dispatch unattended work. NTS cannot
-            verify whether a brief was run. The brief is plain Markdown you control.
-          </p>
-          <p className="sb-fineprint">
-            The same workflow works with any agent or chat window, and with no AI at all: the brief is a structured
-            research request.
+            for this account. Notes and API keys are not touched. The workspace keeps its data in encrypted,
+            account-scoped storage protected by the operating system.
           </p>
         </Panel>
       </div>
 
-      <Panel title="How the local engine works" subtitle="Deterministic by design">
+      <Panel title="How the local engine works" subtitle="Deterministic by default">
         <div className="sb-engine-grid">
           <div>
             <h4>Retrieval</h4>
@@ -234,8 +622,8 @@ export default function SettingsView({ brain, notes, accountKey }: Props) {
           <div>
             <h4>What needs a model</h4>
             <p>
-              Writing new prose and judging meaning are model work. This build drafts only from your own sentences, and
-              offers Ollama as an explicit local option.
+              Writing new prose and judging meaning are model work. Configure Gemini, OpenRouter or Ollama above; without
+              them, NTS only quotes your own sentences and never invents an answer.
             </p>
           </div>
         </div>
@@ -244,7 +632,7 @@ export default function SettingsView({ brain, notes, accountKey }: Props) {
       <Modal
         open={confirmClear}
         title="Clear local AI data?"
-        subtitle="Notes and folders are not affected."
+        subtitle="Notes, folders and API keys are not affected."
         onClose={() => setConfirmClear(false)}
         footer={
           <>
@@ -265,8 +653,9 @@ export default function SettingsView({ brain, notes, accountKey }: Props) {
         }
       >
         <p className="sb-body-text">
-          This deletes imported sources, suggestions, research briefs, note snapshots, automations history and the
-          assistant conversation for <strong>{accountKey}</strong>. It keeps your settings and agent toggles.
+          This deletes imported sources, suggestions, research briefs, note snapshots, automation history and the
+          assistant conversation for <strong>{accountKey}</strong>. It keeps your provider settings, API keys and agent
+          toggles.
         </p>
       </Modal>
     </div>

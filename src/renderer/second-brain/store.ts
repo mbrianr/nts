@@ -21,12 +21,44 @@ const MAX_RUNS = 60;
 export const DEFAULT_SETTINGS: BrainSettings = {
   excludeNoteIds: [],
   redactSecrets: true,
-  ollama: {
-    enabled: false,
-    url: "http://127.0.0.1:11434",
-    model: "llama3.2",
+  ai: {
+    mode: "auto",
+    manualProvider: "gemini",
+    manualModels: [
+      { provider: "gemini", model: "gemini-3.8-flash" },
+      { provider: "openrouter", model: "baidu/ernie-5.5-flash-preview:free" },
+    ],
+    fallback: true,
+    allowCloud: false,
+    dailyRequestLimit: 30,
+    gemini: { enabled: true, model: "gemini-3.8-flash" },
+    openrouter: {
+      enabled: true,
+      models: [
+        "baidu/ernie-5.5-flash-preview:free",
+        "google/gemma-4-26b-a4b-it:free",
+        "liquid/lfm-3-1.7b:free",
+        "google/gemma-4-31b-it:free",
+        "openrouter/free",
+      ],
+    },
+    ollama: { enabled: false, url: "http://127.0.0.1:11434", model: "llama3.2" },
   },
 };
+
+export function defaultSettings(): BrainSettings {
+  return {
+    excludeNoteIds: [],
+    redactSecrets: true,
+    ai: {
+      ...DEFAULT_SETTINGS.ai,
+      manualModels: DEFAULT_SETTINGS.ai.manualModels.map((entry) => ({ ...entry })),
+      gemini: { ...DEFAULT_SETTINGS.ai.gemini },
+      openrouter: { ...DEFAULT_SETTINGS.ai.openrouter, models: [...DEFAULT_SETTINGS.ai.openrouter.models] },
+      ollama: { ...DEFAULT_SETTINGS.ai.ollama },
+    },
+  };
+}
 
 export const DEFAULT_AUTOMATIONS: Automation[] = [
   {
@@ -71,7 +103,7 @@ export function emptyStore(): BrainStore {
     chat: [],
     automations: DEFAULT_AUTOMATIONS.map((automation) => ({ ...automation })),
     reviewed: {},
-    settings: { ...DEFAULT_SETTINGS, ollama: { ...DEFAULT_SETTINGS.ollama } },
+    settings: defaultSettings(),
   };
 }
 
@@ -92,7 +124,58 @@ export function decodeBrainStore(raw: string): LoadedStore {
     const parsed = JSON.parse(raw) as Partial<BrainStore> | null;
     if (!parsed || typeof parsed !== "object") return { store: empty, recovered: true, error: "Stored knowledge data was unreadable." };
 
-    const settings = (parsed.settings ?? {}) as Partial<BrainSettings>;
+    const settings = (parsed.settings ?? {}) as Partial<BrainSettings> & {
+      ollama?: Partial<BrainSettings["ai"]["ollama"]>;
+    };
+    const aiInput = (settings.ai ?? {}) as Partial<BrainSettings["ai"]>;
+    const ai: BrainSettings["ai"] = {
+      ...DEFAULT_SETTINGS.ai,
+      ...aiInput,
+      manualModels: Array.isArray(aiInput.manualModels)
+        ? aiInput.manualModels
+            .filter(
+              (entry): entry is { provider: "gemini" | "openrouter" | "ollama"; model: string } =>
+                !!entry &&
+                ["gemini", "openrouter", "ollama"].includes(entry.provider) &&
+                typeof entry.model === "string" &&
+                !!entry.model.trim() &&
+                (entry.provider !== "openrouter" ||
+                  entry.model.trim().endsWith(":free") ||
+                  entry.model.trim() === "openrouter/free"),
+            )
+            .map((entry) => ({ provider: entry.provider, model: entry.model.trim() }))
+            .filter(
+              (entry, index, list) =>
+                list.findIndex((item) => item.provider === entry.provider && item.model === entry.model) === index,
+            )
+            .slice(0, 16)
+        : [],
+      gemini: { ...DEFAULT_SETTINGS.ai.gemini, ...(aiInput.gemini ?? {}) },
+      openrouter: {
+        ...DEFAULT_SETTINGS.ai.openrouter,
+        ...(aiInput.openrouter ?? {}),
+        models:
+          Array.isArray(aiInput.openrouter?.models) && aiInput.openrouter.models.length
+            ? aiInput.openrouter.models.filter((model): model is string => typeof model === "string" && !!model.trim())
+            : [...DEFAULT_SETTINGS.ai.openrouter.models],
+      },
+      ollama: {
+        ...DEFAULT_SETTINGS.ai.ollama,
+        ...(settings.ollama ?? {}),
+        ...(aiInput.ollama ?? {}),
+        enabled: !!(aiInput.ollama?.enabled ?? settings.ollama?.enabled),
+      },
+    };
+    if (!ai.manualModels.length) {
+      const provider = ai.manualProvider;
+      const model =
+        provider === "gemini"
+          ? ai.gemini.model
+          : provider === "openrouter"
+            ? ai.openrouter.models[0] ?? ""
+            : ai.ollama.model;
+      if (model) ai.manualModels = [{ provider, model }];
+    }
     const store: BrainStore = {
       version: 1,
       sources: arrayOf(parsed.sources),
@@ -108,16 +191,11 @@ export function decodeBrainStore(raw: string): LoadedStore {
       }),
       reviewed: (parsed.reviewed && typeof parsed.reviewed === "object" ? parsed.reviewed : {}) as Record<string, number>,
       settings: {
-        ...DEFAULT_SETTINGS,
-        ...settings,
         excludeNoteIds: Array.isArray(settings.excludeNoteIds)
           ? settings.excludeNoteIds.filter((id): id is number => typeof id === "number")
           : [],
-        ollama: {
-          ...DEFAULT_SETTINGS.ollama,
-          ...(settings.ollama ?? {}),
-          enabled: !!settings.ollama?.enabled,
-        },
+        redactSecrets: settings.redactSecrets !== false,
+        ai,
       },
     };
     return { store, recovered: false };
@@ -154,8 +232,7 @@ export function hasBrainStoreData(store: BrainStore): boolean {
     store.runs.length > 0 ||
     store.activity.length > 0 ||
     store.chat.length > 0 ||
-    store.settings.excludeNoteIds.length > 0 ||
-    store.settings.ollama.enabled
+    store.settings.excludeNoteIds.length > 0
   );
 }
 

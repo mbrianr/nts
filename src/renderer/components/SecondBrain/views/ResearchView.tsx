@@ -4,6 +4,7 @@ import type { ResearchPriority, ResearchProposalMode, ResearchStatus } from "../
 import { timeAgo } from "../../../second-brain/ids";
 import { truncate } from "../../../second-brain/text";
 import { Badge, EmptyState, MarkdownLite, Panel } from "../shared";
+import { AI_PROVIDER_LABEL } from "../../../second-brain/ai";
 import type { TabKey } from "../tab";
 
 interface Props {
@@ -13,15 +14,19 @@ interface Props {
 
 const STATUS_LABEL: Record<ResearchStatus, string> = {
   queued: "Queued",
+  running: "Running",
   dispatched: "Dispatched",
   completed: "Completed",
+  failed: "Failed",
   canceled: "Canceled",
 };
 
 const STATUS_TONE: Record<ResearchStatus, string> = {
   queued: "warning",
+  running: "accent",
   dispatched: "accent",
   completed: "success",
+  failed: "danger",
   canceled: "muted",
 };
 
@@ -48,7 +53,12 @@ export default function ResearchView({ brain, onGoToTab }: Props) {
   const [notice, setNotice] = useState<string | null>(null);
 
   const visibleTasks = useMemo(() => {
-    const list = filter === "active" ? tasks.filter((task) => task.status === "queued" || task.status === "dispatched") : tasks;
+    const list =
+      filter === "active"
+        ? tasks.filter(
+            (task) => task.status === "queued" || task.status === "running" || task.status === "dispatched",
+          )
+        : tasks;
     return [...list].sort((a, b) => b.updatedAt - a.updatedAt);
   }, [tasks, filter]);
 
@@ -96,7 +106,7 @@ export default function ResearchView({ brain, onGoToTab }: Props) {
     setObjective("");
     setOriginTitle("");
     setContext("");
-    setNotice("Brief created. Copy it into Freebuff when you are ready.");
+    setNotice("Brief created. Run it with a configured provider when you are ready.");
   };
 
   const copyBrief = async (brief: string) => {
@@ -104,7 +114,7 @@ export default function ResearchView({ brain, onGoToTab }: Props) {
     if (ok && selected?.status === "queued") {
       brain.updateResearch(selected.id, { status: "dispatched" });
     }
-    setNotice(ok ? "Brief copied. Paste it into Freebuff Desktop." : "Could not access the clipboard.");
+    setNotice(ok ? "Brief copied. Paste it into NTS Research or any agent." : "Could not access the clipboard.");
   };
 
   const saveResult = () => {
@@ -127,8 +137,8 @@ export default function ResearchView({ brain, onGoToTab }: Props) {
           <span className="sb-eyebrow">Research queue</span>
           <h2 className="sb-page-title">Turn gaps into briefs</h2>
           <p className="sb-page-sub">
-            NTS writes the brief. You run it in Freebuff Desktop. Results come back as drafts you review — there is no
-            automatic dispatch and no paid API.
+            NTS prepares the brief and runs it with Gemini, OpenRouter or Ollama when a provider is configured.
+            Results come back as drafts you review — nothing is applied automatically.
           </p>
         </div>
         <div className="sb-row-actions">
@@ -214,7 +224,7 @@ export default function ResearchView({ brain, onGoToTab }: Props) {
       <div className="sb-split">
         <Panel
           title="Briefs"
-          subtitle={`${tasks.filter((task) => task.status === "queued" || task.status === "dispatched").length} active`}
+          subtitle={`${tasks.filter((task) => task.status === "queued" || task.status === "running" || task.status === "dispatched").length} active`}
           actions={
             <button
               type="button"
@@ -271,16 +281,26 @@ export default function ResearchView({ brain, onGoToTab }: Props) {
                 }
               >
                 <ol className="sb-steps">
-                  <li className={selected.status !== "queued" ? "is-done" : ""}>Copy the brief.</li>
-                  <li className={selected.status === "completed" ? "is-done" : ""}>
-                    Run it in Freebuff Desktop, with sources and dates.
+                  <li className={selected.status !== "queued" ? "is-done" : ""}>
+                    Run the brief with Gemini, OpenRouter or Ollama.
                   </li>
                   <li className={selected.status === "completed" ? "is-done" : ""}>
-                    Paste the result here and store it as a draft note.
+                    Review the generated result and its sources.
+                  </li>
+                  <li className={selected.status === "completed" ? "is-done" : ""}>
+                    Store it as a draft note or apply it as a reviewed update.
                   </li>
                 </ol>
                 <div className="sb-row-actions">
-                  <button type="button" className="sb-btn sb-btn-primary" onClick={() => void copyBrief(selected.brief)}>
+                  <button
+                    type="button"
+                    className="sb-btn sb-btn-primary"
+                    onClick={() => void brain.runResearch(selected.id)}
+                    disabled={selected.status === "running"}
+                  >
+                    {selected.status === "running" ? "Running…" : "Run with AI"}
+                  </button>
+                  <button type="button" className="sb-btn" onClick={() => void copyBrief(selected.brief)}>
                     Copy brief
                   </button>
                   {selected.status === "queued" && (
@@ -292,22 +312,30 @@ export default function ResearchView({ brain, onGoToTab }: Props) {
                       Mark dispatched
                     </button>
                   )}
-                  {(selected.status === "queued" || selected.status === "dispatched") && (
+                  {(selected.status === "queued" || selected.status === "running" || selected.status === "dispatched") && (
                     <button
                       type="button"
                       className="sb-link-btn"
-                      onClick={() => brain.updateResearch(selected.id, { status: "canceled" })}
+                      onClick={() => void brain.cancelResearch(selected.id)}
                     >
                       Cancel
                     </button>
                   )}
                 </div>
+                {selected.provider && (
+                  <p className="sb-fineprint">
+                    Generated with {AI_PROVIDER_LABEL[selected.provider]}
+                    {selected.model ? ` · ${selected.model}` : ""}
+                  </p>
+                )}
+                {selected.error && <p className="sb-inline-warning">{selected.error}</p>}
                 <p className="sb-fineprint">
-                  “Dispatched” only means you copied the brief. NTS cannot see whether Freebuff ran it.
+                  “Dispatched” means the brief was handed to a provider or copied for manual use. A run can be
+                  cancelled; a failed run keeps its error and can be retried.
                 </p>
               </Panel>
 
-              <Panel title="Brief" subtitle="Markdown you can paste into Freebuff or any agent">
+              <Panel title="Brief" subtitle="Markdown you can run with a provider or any agent">
                 <div className="sb-brief">
                   <MarkdownLite text={selected.brief} />
                 </div>
@@ -315,7 +343,7 @@ export default function ResearchView({ brain, onGoToTab }: Props) {
 
               <Panel
                 title="Result"
-                subtitle="Paste what the research produced. It is stored locally as a draft."
+                subtitle="Generated by the provider or pasted manually; stored locally as a draft."
               >
                 <textarea
                   className="sb-result"

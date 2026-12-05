@@ -227,8 +227,8 @@ export default function OverviewView({ brain, notes, onGoToNotes, onGoToTab, onA
                 <span className="sb-continue-kicker">Research</span>
                 <span className="sb-continue-text">
                   {activeResearch.length
-                    ? `${activeResearch.length} brief${activeResearch.length === 1 ? "" : "s"} waiting to be run in Freebuff.`
-                    : "Turn a gap into a brief you can run in Freebuff Desktop."}
+                    ? `${activeResearch.length} brief${activeResearch.length === 1 ? "" : "s"} waiting to be run with a provider.`
+                    : "Turn a gap into a brief you can run with the configured provider."}
                 </span>
               </button>
             </div>

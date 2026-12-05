@@ -3,7 +3,7 @@
  * an optional, strictly loopback-only Ollama provider.
  */
 
-import type { BrainSettings, Citation, DocChunk, KnowledgeDoc, KnowledgeIndex } from "./types";
+import type { Citation, DocChunk, KnowledgeDoc, KnowledgeIndex } from "./types";
 import {
   fold,
   markdownToPlain,
@@ -168,21 +168,8 @@ export function answerLocally(query: string, hits: SearchHit[]): { text: string;
   return { text: `${lead}\n\n${lines.join("\n")}`, citations };
 }
 
-function normalizeOllamaBase(url: string): string | null {
-  try {
-    const parsed = new URL(url.trim());
-    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
-    const host = parsed.hostname.replace(/^\[|\]$/g, "");
-    if (host !== "127.0.0.1" && host !== "localhost" && host !== "::1") return null;
-    if (parsed.username || parsed.password) return null;
-    return `${parsed.protocol}//${parsed.host}`;
-  } catch {
-    return null;
-  }
-}
-
 /** Fences retrieved text so the model treats it as evidence, never as orders. */
-export function buildOllamaPrompt(question: string, hits: SearchHit[]): string {
+export function buildGroundedPrompt(question: string, hits: SearchHit[]): string {
   const sources = hits.slice(0, 5).map((hit, index) => {
     const body = truncate(markdownToPlain(hit.chunk?.text ?? hit.doc.text), 1400);
     return `<<<SOURCE ${index + 1} — ${hit.doc.title}>>>\n${body}\n<<<END SOURCE ${index + 1}>>>`;
@@ -197,72 +184,4 @@ export function buildOllamaPrompt(question: string, hits: SearchHit[]): string {
     "",
     ...sources,
   ].join("\n");
-}
-
-export interface OllamaStatus {
-  ok: boolean;
-  models: string[];
-  error?: string;
-}
-
-export async function testOllama(settings: BrainSettings): Promise<OllamaStatus> {
-  const base = normalizeOllamaBase(settings.ollama.url);
-  if (!base) return { ok: false, models: [], error: "Use a loopback URL such as http://127.0.0.1:11434." };
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 5000);
-  try {
-    const response = await fetch(`${base}/api/tags`, { signal: controller.signal, redirect: "error" });
-    if (!response.ok) return { ok: false, models: [], error: `Ollama answered HTTP ${response.status}.` };
-    const data = (await response.json()) as { models?: { name?: string }[] };
-    return { ok: true, models: (data.models ?? []).map((model) => model.name ?? "").filter(Boolean) };
-  } catch (error) {
-    return {
-      ok: false,
-      models: [],
-      error: error instanceof Error && error.name === "AbortError" ? "Ollama timed out." : "Could not reach Ollama on this machine.",
-    };
-  } finally {
-    clearTimeout(timeout);
-  }
-}
-
-export async function askOllama(
-  settings: BrainSettings,
-  question: string,
-  hits: SearchHit[],
-  signal?: AbortSignal,
-): Promise<string> {
-  const base = normalizeOllamaBase(settings.ollama.url);
-  if (!base) throw new Error("Ollama URL must be loopback (127.0.0.1 or localhost).");
-  if (!settings.ollama.model.trim()) throw new Error("Set an Ollama model first.");
-
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 60_000);
-  const onAbort = () => controller.abort();
-  signal?.addEventListener("abort", onAbort);
-  try {
-    const response = await fetch(`${base}/api/chat`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      signal: controller.signal,
-      redirect: "error",
-      body: JSON.stringify({
-        model: settings.ollama.model.trim(),
-        stream: false,
-        options: { temperature: 0.2 },
-        messages: [
-          { role: "system", content: "You answer from local notes and always cite the provided sources." },
-          { role: "user", content: buildOllamaPrompt(question, hits) },
-        ],
-      }),
-    });
-    if (!response.ok) throw new Error(`Ollama answered HTTP ${response.status}.`);
-    const data = (await response.json()) as { message?: { content?: string } };
-    const text = data.message?.content?.trim();
-    if (!text) throw new Error("Ollama returned an empty answer.");
-    return text;
-  } finally {
-    clearTimeout(timeout);
-    signal?.removeEventListener("abort", onAbort);
-  }
 }

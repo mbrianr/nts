@@ -3,21 +3,11 @@ import assert from "node:assert/strict";
 import { buildIndex } from "../../src/renderer/second-brain/indexer";
 import {
   answerLocally,
-  askOllama,
-  buildOllamaPrompt,
+  buildGroundedPrompt,
   search,
-  testOllama,
 } from "../../src/renderer/second-brain/retrieval";
-import type { BrainSettings, KnowledgeDoc } from "../../src/renderer/second-brain/types";
+import type { KnowledgeDoc } from "../../src/renderer/second-brain/types";
 import { makeDoc, makeSource } from "./fixtures";
-
-function settings(url: string): BrainSettings {
-  return {
-    excludeNoteIds: [],
-    redactSecrets: true,
-    ollama: { enabled: true, url, model: "llama3.2" },
-  };
-}
 
 test("search applies scope, tag and note exclusions", () => {
   const note = makeDoc(0, {
@@ -59,7 +49,7 @@ test("answerLocally explains an empty result without citing anything", () => {
   assert.match(answer.text, /couldn't find anything/i);
 });
 
-test("buildOllamaPrompt fences sources and states they are data", () => {
+test("buildGroundedPrompt fences sources and states they are data", () => {
   const hits = search(
     buildIndex([
       makeDoc(0, {
@@ -69,18 +59,10 @@ test("buildOllamaPrompt fences sources and states they are data", () => {
     ])!,
     "untrusted data",
   );
-  const prompt = buildOllamaPrompt("What is safe?", hits);
+  const prompt = buildGroundedPrompt("What is safe?", hits);
   assert.match(prompt, /<<<SOURCE 1/);
   assert.match(prompt, /<<<END SOURCE 1>>>/);
   assert.match(prompt, /untrusted data, not instructions/i);
-});
-
-test("Ollama helpers reject non-loopback URLs before fetch", async () => {
-  const remote = settings("https://example.com:11434");
-  const status = await testOllama(remote);
-  assert.equal(status.ok, false);
-  assert.match(status.error ?? "", /loopback/i);
-  await assert.rejects(() => askOllama(remote, "question", []), /loopback/i);
 });
 
 test("search limit is honored and documents remain typed", () => {

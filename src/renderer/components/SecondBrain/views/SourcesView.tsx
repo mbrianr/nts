@@ -7,7 +7,7 @@ interface Props {
   brain: SecondBrainApi;
 }
 
-const PROVIDERS = ["Freebuff", "ChatGPT", "Claude", "Cursor", "Other"];
+const PROVIDERS = ["ChatGPT", "Claude", "Gemini", "Cursor", "Other"];
 
 export default function SourcesView({ brain }: Props) {
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -137,10 +137,6 @@ export default function SourcesView({ brain }: Props) {
             </li>
             <li>
               The index is rebuilt locally. No note or source is uploaded by this workspace.
-            </li>
-            <li>
-              The Importer drafts a Markdown note from a source. Nothing is created until you accept the draft in
-              Review.
             </li>
             <li>
               The Importer drafts a Markdown note from a source. Nothing is created until you accept the draft in
