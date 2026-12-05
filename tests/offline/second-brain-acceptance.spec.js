@@ -132,7 +132,11 @@ test("import, draft, link, restore and research diff stay reviewable", async () 
     const page = await app.firstWindow();
     page.on("pageerror", (error) => pageErrors.push(error.message));
     const workers = [];
-    page.on("worker", (worker) => workers.push(worker.url()));
+    const workerObjects = [];
+    page.on("worker", (worker) => {
+      workers.push(worker.url());
+      workerObjects.push(worker);
+    });
     await ensureTestSession(page, "brain-acceptance-user");
 
     const noteA = [
@@ -152,6 +156,14 @@ test("import, draft, link, restore and research diff stay reviewable", async () 
     await expect
       .poll(() => workers.some((url) => url.includes("knowledge-worker.js")), { timeout: 15000 })
       .toBeTruthy();
+    const knowledgeWorkers = workerObjects.filter((worker) => worker.url().includes("knowledge-worker.js"));
+    expect(knowledgeWorkers).toHaveLength(1);
+    const knowledgeWorker = knowledgeWorkers[0];
+    await expect
+      .poll(() => knowledgeWorker.evaluate(() => globalThis.__ntsKnowledgeBuild?.reused ?? -1), {
+        timeout: 15000,
+      })
+      .toBe(0);
     await nav.getByRole("button", { name: /Sources/ }).click();
     await page.getByRole("button", { name: "Paste conversation" }).click();
 
@@ -255,6 +267,13 @@ test("import, draft, link, restore and research diff stay reviewable", async () 
     await expect(page.getByRole("dialog", { name: "Restore this snapshot?" })).toBeVisible();
     await page.getByRole("button", { name: "Restore note" }).click();
     await waitForCachedContentMissing(page, "Local-first architecture", "## Research update");
+
+    expect(workerObjects.filter((worker) => worker.url().includes("knowledge-worker.js"))).toHaveLength(1);
+    await expect
+      .poll(() => knowledgeWorker.evaluate(() => globalThis.__ntsKnowledgeBuild?.reused ?? 0), {
+        timeout: 15000,
+      })
+      .toBeGreaterThan(0);
 
     expect(pageErrors).toEqual([]);
   } finally {

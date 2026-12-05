@@ -1,4 +1,4 @@
-import { buildIndex } from "../../src/renderer/second-brain/indexer";
+import { buildIndexIncremental } from "../../src/renderer/second-brain/indexer";
 import { answerLocally, search } from "../../src/renderer/second-brain/retrieval";
 import { buildCorpus } from "./fixtures";
 
@@ -6,11 +6,12 @@ const noteCount = Math.max(1, Number(process.env.KNOWLEDGE_BENCH_NOTES || 1_000)
 const docs = buildCorpus(noteCount);
 
 const buildStarted = performance.now();
-const index = buildIndex(docs);
+const firstBuild = buildIndexIncremental(docs, null);
 const buildMs = performance.now() - buildStarted;
-if (!index) {
+if (!firstBuild) {
   throw new Error("Index build returned null.");
 }
+const index = firstBuild.index;
 
 const queries = [
   "local-first storage encryption snapshots",
@@ -34,12 +35,28 @@ for (const query of queries) {
 }
 const searchMs = performance.now() - searchStarted;
 const memoryMb = process.memoryUsage().heapUsed / (1024 * 1024);
+
+const changedDocs = docs.map((doc, position) =>
+  position === 0 ? { ...doc, text: `${doc.text}\n\nAn incremental benchmark paragraph.` } : doc,
+);
+const incrementalStarted = performance.now();
+const incrementalBuild = buildIndexIncremental(changedDocs, firstBuild.state);
+const incrementalMs = performance.now() - incrementalStarted;
+if (!incrementalBuild) {
+  throw new Error("Incremental index build returned null.");
+}
+
 const measured = {
   notes: index.docs.length,
   chunks: index.chunks.length,
   concepts: index.concepts.size,
   relations: index.health.relations,
   buildMs: Number(buildMs.toFixed(1)),
+  incrementalBuildMs: Number(incrementalMs.toFixed(1)),
+  incrementalReused: incrementalBuild.reused,
+  incrementalRebuilt: incrementalBuild.rebuilt,
+  incrementalAffected: incrementalBuild.affected,
+  incrementalConceptsAffected: incrementalBuild.conceptsAffected,
   searches: queries.length * 5,
   searchMsPerQuery: Number((searchMs / (queries.length * 5)).toFixed(2)),
   hits,
@@ -71,7 +88,7 @@ console.log(
         maxResearchContextChars: 6_000,
         maxSourceChars: 400_000,
       },
-      note: "Synthetic corpus; local machine only. Budgets are headroom after measuring this machine, not a speed promise.",
+      note: "Synthetic corpus; local machine only. Full-build budgets are headroom after measuring this machine, not a speed promise. Incremental timing changes one note and reuses the rest by content hash.",
     },
     null,
     2,
