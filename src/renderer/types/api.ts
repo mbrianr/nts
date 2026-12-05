@@ -1,6 +1,8 @@
 import { Note, Folder, ProgressData } from "./models";
 import type {
   AiChatPayload,
+  AiEmbedItem,
+  AiEmbedResult,
   AiKeyStatus,
   AiResult,
   AiTestResult,
@@ -48,6 +50,12 @@ export interface WindowAPI {
   aiOllamaPullCancel: (accountKey: string, requestId: string) => Promise<{ ok: boolean; error?: string }>;
   onOllamaPullProgress: (callback: (progress: OllamaPullProgress) => void) => () => void;
   aiChat: (payload: AiChatPayload) => Promise<AiResult>;
+  aiEmbed: (payload: {
+    accountKey: string;
+    requestId: string;
+    settings: unknown;
+    items: AiEmbedItem[];
+  }) => Promise<AiEmbedResult>;
   aiCancel: (accountKey: string, requestId: string) => Promise<{ ok: boolean; error?: string }>;
   aiUsage: (accountKey: string) => Promise<{ ok: boolean; events?: unknown[]; days?: Record<string, unknown>; error?: string }>;
 

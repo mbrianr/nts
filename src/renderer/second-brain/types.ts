@@ -87,6 +87,10 @@ export interface KnowledgeIndex {
   /** docId -> local hashed embedding, used to rank beyond exact terms. */
   embeddings: Map<string, Float32Array>;
   embeddingModel: string;
+  /** docId -> optional Gemini vector; empty unless that provider is enabled. */
+  remoteEmbeddings: Map<string, Float32Array>;
+  /** Identifier of the remote vector space (model@dimensions), "" when unused. */
+  remoteEmbeddingModel: string;
   avgDocLength: number;
   health: KnowledgeHealth;
   builtAt: number;
@@ -157,6 +161,8 @@ export interface Suggestion {
     draftTitle?: string;
     draftBody?: string;
     conceptId?: string;
+    /** Subfolder under the AI Brain root where an accepted note is created. */
+    folder?: string;
   };
 }
 
@@ -278,6 +284,23 @@ export interface AiManualModel {
   model: string;
 }
 
+export interface AiEmbeddingSettings {
+  /** Off by default: text leaves the machine only when this is on. */
+  enabled: boolean;
+  model: string;
+  dimensions: number;
+}
+
+export interface EmbeddingStatus {
+  state: "idle" | "running" | "ready" | "error" | "disabled";
+  model?: string;
+  done?: number;
+  total?: number;
+  /** Vectors answered from the main-process hash cache. */
+  cached?: number;
+  error?: string;
+}
+
 export interface AiSettings {
   mode: AiMode;
   /** Kept for old saved settings; manual mode now uses manualModels. */
@@ -290,12 +313,23 @@ export interface AiSettings {
   gemini: { enabled: boolean; model: string };
   openrouter: { enabled: boolean; models: string[] };
   ollama: { enabled: boolean; url: string; model: string };
+  embeddings: AiEmbeddingSettings;
+}
+
+export interface AiBrainSettings {
+  /** When on, every note the AI creates lands under `rootFolder`. */
+  enabled: boolean;
+  rootFolder: string;
+  /** Notes under this folder (path contains it) feed the idea pass. */
+  reviewFolder: string;
+  maxIdeas: number;
 }
 
 export interface BrainSettings {
   excludeNoteIds: number[];
   redactSecrets: boolean;
   ai: AiSettings;
+  aiBrain: AiBrainSettings;
 }
 
 export interface BrainStore {

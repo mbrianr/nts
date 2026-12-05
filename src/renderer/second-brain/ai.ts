@@ -30,6 +30,57 @@ export const DEFAULT_OPENROUTER_MODELS = [
 ];
 export const DEFAULT_OLLAMA_MODEL = "llama3.2";
 
+export const DEFAULT_EMBEDDING_MODEL = "gemini-embedding-001";
+export const DEFAULT_EMBEDDING_DIMENSIONS = 768;
+export const EMBEDDING_DIMENSION_OPTIONS = [768, 1536, 3072];
+
+/** One text to embed: hash is the cache key the main process stores it under. */
+export interface AiEmbedItem {
+  hash: string;
+  text: string;
+  task?: "document" | "query";
+}
+
+export interface AiEmbedResult {
+  ok: boolean;
+  model?: string;
+  dimensions?: number;
+  /** `${model}@${dimensions}`: the index refuses to mix two vector spaces. */
+  modelId?: string;
+  /** hash -> base64 int8 vector. */
+  vectors?: Record<string, string>;
+  cached?: number;
+  requested?: number;
+  stored?: number;
+  error?: string;
+  code?: string;
+  kind?: string;
+  canceled?: boolean;
+}
+
+/** Decodes the int8 cache payload back into a normalised Float32Array. */
+export function decodeEmbedding(value: string | undefined, dimensions?: number): Float32Array | null {
+  if (!value) return null;
+  try {
+    const binary = atob(value);
+    const bytes = new Uint8Array(binary.length);
+    for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
+    if (dimensions && bytes.length !== dimensions) return null;
+    const vector = new Float32Array(bytes.length);
+    let sum = 0;
+    for (let index = 0; index < bytes.length; index += 1) {
+      vector[index] = ((bytes[index] << 24) >> 24) / 127;
+      sum += vector[index] * vector[index];
+    }
+    const length = Math.sqrt(sum);
+    if (!length) return null;
+    for (let index = 0; index < vector.length; index += 1) vector[index] /= length;
+    return vector;
+  } catch {
+    return null;
+  }
+}
+
 export interface AiModelOption {
   provider: AiProviderId;
   id: string;
@@ -288,6 +339,20 @@ export async function aiChat(payload: AiChatPayload): Promise<AiResult> {
   try {
     if (!bridge()?.aiChat) return { ok: false, error: UNAVAILABLE };
     return await window.api.aiChat(payload);
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : UNAVAILABLE };
+  }
+}
+
+export async function aiEmbed(
+  accountKey: string,
+  settings: AiSettings,
+  items: AiEmbedItem[],
+  requestId: string,
+): Promise<AiEmbedResult> {
+  try {
+    if (!bridge()?.aiEmbed) return { ok: false, error: UNAVAILABLE };
+    return await window.api.aiEmbed({ accountKey, requestId, settings, items });
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : UNAVAILABLE };
   }

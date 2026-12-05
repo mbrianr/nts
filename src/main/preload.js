@@ -77,6 +77,7 @@ contextBridge.exposeInMainWorld("api", {
     return () => ipcRenderer.removeListener("ai-ollama-pull-progress", handler);
   },
   aiChat: (payload) => ipcRenderer.invoke("ai-chat", payload),
+  aiEmbed: (payload) => ipcRenderer.invoke("ai-embed", payload),
   aiCancel: (accountKey, requestId) => ipcRenderer.invoke("ai-cancel", { accountKey, requestId }),
   aiUsage: (accountKey) => ipcRenderer.invoke("ai-usage", { accountKey }),
 

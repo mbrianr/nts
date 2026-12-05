@@ -1,5 +1,5 @@
 const { ipcMain } = require("electron");
-const { aiManager, aiKeyStore, aiUsageLog, aiProviders } = require("../ai/index.js");
+const { aiManager, aiKeyStore, aiUsageLog, aiProviders, aiEmbeddingManager } = require("../ai/index.js");
 const { normalizeAiSettings, normalizeMessages, PROVIDERS } = require("../ai/settings.js");
 const { AiError } = require("../ai/errors.js");
 const { apiRequest } = require("../apiProxy.js");
@@ -235,6 +235,44 @@ function registerAiHandlers() {
       mirrorError(error);
       if (error?.kind === "aborted") {
         return { ok: false, code: "AI_ABORTED", kind: "aborted", canceled: true, error: "The request was cancelled." };
+      }
+      return errorResult(error);
+    } finally {
+      activeRequests.delete(key);
+    }
+  });
+
+  ipcMain.handle("ai-embed", async (_event, payload) => {
+    const accountKey = accountFrom(payload);
+    if (!accountKey) return { ok: false, error: "A valid account is required." };
+    const requestId = typeof payload?.requestId === "string" ? payload.requestId : "";
+    if (!validRequestId(requestId)) {
+      return { ok: false, code: "AI_INVALID_REQUEST", error: "A valid request id is required." };
+    }
+    const key = requestKey(accountKey, requestId);
+    if (activeRequests.has(key)) {
+      return { ok: false, code: "AI_DUPLICATE_REQUEST", error: "That request is already running." };
+    }
+
+    const controller = new AbortController();
+    activeRequests.set(key, controller);
+    try {
+      const result = await aiEmbeddingManager.embed({
+        accountKey,
+        items: payload?.items,
+        settings: settingsFrom(payload),
+        signal: controller.signal,
+      });
+      return { ok: true, ...result };
+    } catch (error) {
+      if (error?.kind === "aborted") {
+        return {
+          ok: false,
+          code: "AI_ABORTED",
+          kind: "aborted",
+          canceled: true,
+          error: "The embedding request was cancelled.",
+        };
       }
       return errorResult(error);
     } finally {

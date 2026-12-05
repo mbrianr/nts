@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildIndex } from "../../src/renderer/second-brain/indexer";
+import { buildIndex, withRemoteEmbeddings } from "../../src/renderer/second-brain/indexer";
 import {
   answerLocally,
   buildGroundedPrompt,
@@ -117,4 +117,36 @@ test("search limit is honored and documents remain typed", () => {
   const index = buildIndex(docs);
   assert.ok(index);
   assert.equal(search(index!, "shared retrieval", { limit: 2 }).length, 2);
+});
+
+test("a Gemini query vector only ranks documents from the same vector space", () => {
+  const docs = [
+    makeDoc(0, { title: "Movilidad", text: "# Movilidad\n\nUn vehiculo privado y su mantenimiento." }),
+    makeDoc(1, { title: "Cocina", text: "# Cocina\n\nRecetas de pan y horno." }),
+  ];
+  const index = buildIndex(docs);
+  assert.ok(index);
+  const model = "gemini-embedding-001@768";
+  const remote = new Map<string, Float32Array>([
+    [docs[0].id, Float32Array.from([1, 0])],
+    [docs[1].id, Float32Array.from([0, 1])],
+  ]);
+  const remoteIndex = withRemoteEmbeddings(index!, model, remote);
+  assert.equal(remoteIndex.remoteEmbeddingModel, model);
+
+  // No shared word with either note: only the remote vector can rescue it.
+  const hits = search(remoteIndex, "automovil", {
+    queryVector: Float32Array.from([1, 0]),
+    queryVectorModel: model,
+  });
+  assert.equal(hits[0]?.doc.id, docs[0].id);
+  assert.equal(hits[0]?.match, "semantic");
+  assert.ok(hits[0].semantic > 0.9);
+
+  // A vector from another model is refused, so the two spaces never mix.
+  const foreign = search(remoteIndex, "automovil", {
+    queryVector: Float32Array.from([1, 0]),
+    queryVectorModel: "other-model@256",
+  });
+  assert.ok(!foreign[0] || foreign[0].semantic < 0.9);
 });

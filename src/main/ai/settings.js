@@ -14,6 +14,9 @@ const DEFAULT_MODELS = Object.freeze({
   ollama: "llama3.2",
 });
 
+const DEFAULT_EMBEDDING_MODEL = "gemini-embedding-001";
+const DEFAULT_EMBEDDING_DIMENSIONS = 768;
+
 const DEFAULT_MANUAL_MODELS = Object.freeze([
   { provider: "gemini", model: DEFAULT_MODELS.gemini },
   { provider: "openrouter", model: DEFAULT_MODELS.openrouter[0] },
@@ -68,6 +71,15 @@ function clampNumber(value, min, max, fallback) {
   return Math.max(min, Math.min(max, Math.round(number)));
 }
 
+function normalizeEmbeddings(value) {
+  const source = value && typeof value === "object" ? value : {};
+  return {
+    enabled: source.enabled === true,
+    model: text(source.model, DEFAULT_EMBEDDING_MODEL, 120),
+    dimensions: clampNumber(source.dimensions, 128, 3072, DEFAULT_EMBEDDING_DIMENSIONS),
+  };
+}
+
 function normalizeAiSettings(input) {
   const source = input && typeof input === "object" ? input : {};
   const gemini = source.gemini && typeof source.gemini === "object" ? source.gemini : {};
@@ -101,6 +113,7 @@ function normalizeAiSettings(input) {
       url: text(ollama.url, "http://127.0.0.1:11434", 500),
       model: text(ollama.model, DEFAULT_MODELS.ollama, 160),
     },
+    embeddings: normalizeEmbeddings(source.embeddings),
   };
 }
 
@@ -118,6 +131,8 @@ function normalizeMessages(value) {
 }
 
 module.exports = {
+  DEFAULT_EMBEDDING_MODEL,
+  DEFAULT_EMBEDDING_DIMENSIONS,
   PROVIDERS,
   DEFAULT_MODELS,
   DEFAULT_MANUAL_MODELS,

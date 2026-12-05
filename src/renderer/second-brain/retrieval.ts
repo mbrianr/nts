@@ -30,6 +30,10 @@ export interface SearchOptions {
   tag?: string | null;
   excludeNoteIds?: number[];
   limit?: number;
+  /** Gemini query vector; only used when the index holds the same space. */
+  queryVector?: Float32Array;
+  /** Must equal index.remoteEmbeddingModel, or the vector is ignored. */
+  queryVectorModel?: string;
 }
 
 export interface SearchHit {
@@ -41,7 +45,7 @@ export interface SearchHit {
   heading: string;
   /** Normalised BM25 contribution, 0..1. */
   lexical: number;
-  /** Cosine against the local embedding, 0..1. */
+  /** Cosine against the index's embedding space (Gemini when enabled). */
   semantic: number;
   match: "lexical" | "semantic" | "hybrid";
 }
@@ -76,7 +80,16 @@ function snippetOf(text: string, queryTokens: string[], max = 280): string {
 export function search(index: KnowledgeIndex, query: string, options: SearchOptions = {}): SearchHit[] {
   const queryTokens = [...new Set(tokenize(query))].filter((token) => token.length > 1);
   if (queryTokens.length === 0) return [];
-  const queryVector = embedText(query);
+  // Two vector spaces are never compared: a Gemini query vector is used only
+  // for documents the index has embedded with that same model.
+  const remoteQuery =
+    options.queryVector &&
+    options.queryVectorModel &&
+    options.queryVectorModel === index.remoteEmbeddingModel &&
+    index.remoteEmbeddings.size > 0
+      ? options.queryVector
+      : null;
+  const queryVector = remoteQuery ?? embedText(query);
   const scope = options.scope ?? "all";
   const excluded = new Set(options.excludeNoteIds ?? []);
   const tag = options.tag ? fold(options.tag) : null;
@@ -108,7 +121,9 @@ export function search(index: KnowledgeIndex, query: string, options: SearchOpti
         lexical += (idf * tf * (K1 + 1)) / (tf + K1 * (1 - B + (B * length) / (index.avgDocLength || 1)));
       }
     }
-    const semantic = cosineSimilarity(queryVector, index.embeddings.get(doc.id));
+    const semantic = remoteQuery
+      ? cosineSimilarity(remoteQuery, index.remoteEmbeddings.get(doc.id))
+      : cosineSimilarity(queryVector, index.embeddings.get(doc.id));
     if (lexical <= 0 && semantic < MIN_SEMANTIC) continue;
 
     let boost = 0;
@@ -132,12 +147,18 @@ export function search(index: KnowledgeIndex, query: string, options: SearchOpti
     // A vector-only hit has no shared term, so its snippet comes from the
     // passage closest to the query instead of the first one.
     if (bestChunkScore <= 0 && semantic >= MIN_SEMANTIC && chunks.length) {
-      let bestCosine = -1;
-      for (const chunk of chunks) {
-        const value = cosineSimilarity(queryVector, embedText(`${chunk.heading} ${chunk.text}`));
-        if (value > bestCosine) {
-          bestCosine = value;
-          bestChunk = chunk;
+      if (remoteQuery) {
+        // Chunk vectors are local-only, so a remote vector hit quotes the first
+        // passage rather than comparing across two spaces.
+        bestChunk = chunks[0];
+      } else {
+        let bestCosine = -1;
+        for (const chunk of chunks) {
+          const value = cosineSimilarity(queryVector, embedText(`${chunk.heading} ${chunk.text}`));
+          if (value > bestCosine) {
+            bestCosine = value;
+            bestChunk = chunk;
+          }
         }
       }
     }

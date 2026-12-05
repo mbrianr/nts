@@ -6,6 +6,7 @@ import {
   AI_PROVIDER_GROUP_LABEL,
   AI_PROVIDER_LABEL,
   AI_PROVIDER_ORDER,
+  EMBEDDING_DIMENSION_OPTIONS,
   isFreeModel,
   OLLAMA_MODEL_CATALOG,
 } from "../../../second-brain/ai";
@@ -255,6 +256,56 @@ export default function SettingsView({ brain, notes, accountKey }: Props) {
             label="Allow cloud providers"
             description="Required for Gemini and OpenRouter. Ollama works without this."
           />
+          <Toggle
+            checked={ai.embeddings.enabled}
+            onChange={(value) =>
+              updateAi({ embeddings: { ...ai.embeddings, enabled: value } })
+            }
+            label="Gemini vectors for search"
+            description="Optional: sends note titles and bodies to Google to embed them. Off by default."
+          />
+        </div>
+
+        <div className="sb-manual-model">
+          <div className="sb-manual-head">
+            <span className="sb-eyebrow">Gemini embeddings · optional</span>
+            <label className="sb-fineprint">
+              Dimensions{" "}
+              <select
+                value={ai.embeddings.dimensions}
+                disabled={!ai.embeddings.enabled}
+                onChange={(event) =>
+                  updateAi({
+                    embeddings: { ...ai.embeddings, dimensions: Number(event.target.value) },
+                  })
+                }
+              >
+                {EMBEDDING_DIMENSION_OPTIONS.map((size) => (
+                  <option key={size} value={size}>
+                    {size}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          <p className="sb-fineprint">
+            Privacy: with this on, every indexed note title and body is sent to Google with your Gemini key so it
+            can return a vector. On the free tier Google may use that content to improve its products, and human
+            reviewers may read it. Vectors are cached locally by content hash, so an unchanged note is never sent
+            twice; changing the dimensions starts a fresh vector space. If Gemini fails or you turn this off,
+            search falls back to the local hashed vectors and nothing leaves the machine.
+          </p>
+          <p className="sb-fineprint">
+            {brain.embeddingStatus.state === "running"
+              ? `Embedding notes · ${brain.embeddingStatus.done ?? 0}/${brain.embeddingStatus.total ?? 0}${brain.embeddingStatus.cached ? ` · ${brain.embeddingStatus.cached} cached` : ""}`
+              : brain.embeddingStatus.state === "ready"
+                ? `Gemini vectors ready · ${brain.embeddingStatus.model ?? ""}${brain.embeddingStatus.cached ? ` · ${brain.embeddingStatus.cached} cached` : ""}`
+                : brain.embeddingStatus.state === "error"
+                  ? `Gemini vectors unavailable · ${brain.embeddingStatus.error ?? "unknown error"} · using local vectors`
+                  : brain.embeddingStatus.state === "disabled"
+                    ? "Using local hashed vectors; no note text leaves this computer."
+                    : "Waiting for the index."}
+          </p>
         </div>
 
         <div className="sb-ai-order">
@@ -507,6 +558,80 @@ export default function SettingsView({ brain, notes, accountKey }: Props) {
         </p>
       </Panel>
 
+      <Panel
+        title="AI Brain folder"
+        subtitle="Where the notes the AI writes are created, and which folder it reads for ideas."
+      >
+        <Toggle
+          checked={settings.aiBrain.enabled}
+          onChange={(value) =>
+            brain.updateSettings({ aiBrain: { ...settings.aiBrain, enabled: value } })
+          }
+          label={`Keep AI output inside “${settings.aiBrain.rootFolder || "AI Brain"}”`}
+          description="Accepted drafts, idea notes and research notes are created in this folder tree instead of the inbox."
+        />
+        <div className="sb-form sb-form-grid">
+          <label>
+            Root folder
+            <input
+              value={settings.aiBrain.rootFolder}
+              maxLength={80}
+              onChange={(event) =>
+                brain.updateSettings({
+                  aiBrain: { ...settings.aiBrain, rootFolder: event.target.value },
+                })
+              }
+            />
+          </label>
+          <label>
+            Folder to review
+            <input
+              value={settings.aiBrain.reviewFolder}
+              maxLength={80}
+              placeholder="project"
+              onChange={(event) =>
+                brain.updateSettings({
+                  aiBrain: { ...settings.aiBrain, reviewFolder: event.target.value },
+                })
+              }
+            />
+          </label>
+          <label>
+            Ideas per run
+            <input
+              type="number"
+              min={1}
+              max={10}
+              value={settings.aiBrain.maxIdeas}
+              onChange={(event) =>
+                brain.updateSettings({
+                  aiBrain: {
+                    ...settings.aiBrain,
+                    maxIdeas: Math.max(1, Math.min(10, Number(event.target.value) || 1)),
+                  },
+                })
+              }
+            />
+          </label>
+        </div>
+        <div className="sb-row-actions">
+          <button
+            type="button"
+            className="sb-btn sb-btn-primary"
+            onClick={() => void brain.generateIdeas()}
+            disabled={!brain.index || brain.generatingIdeas || brain.indexing}
+          >
+            {brain.generatingIdeas ? "Thinking…" : "Generate ideas"}
+          </button>
+        </div>
+        <p className="sb-fineprint">
+          Reads up to 24 notes whose folder path contains “{settings.aiBrain.reviewFolder || "*"}” (the whole vault
+          when that field is empty), quotes them as data and asks the provider for grounded ideas. They arrive as
+          drafts in Review; accepting one creates the note inside “{settings.aiBrain.rootFolder || "AI Brain"}/Ideas”.
+          This pass never edits, moves or deletes a note.
+        </p>
+      </Panel>
+
       <div className="sb-grid-2 sb-grid-2-even">
         <Panel title="Privacy & scope" subtitle="What the engine is allowed to read.">
           <Toggle
@@ -603,7 +728,9 @@ export default function SettingsView({ brain, notes, accountKey }: Props) {
             <p>
               BM25F over weighted title, tags and body fields, combined with local hashed subword embeddings. Queries
               are accent-folded and plural-folded for Spanish and English. Vectors are built in this window, with no
-              model download and no API cost; this is not a neural model, so synonyms are not understood.
+              model download and no API cost; this is not a neural model, so synonyms are not understood. If you turn
+              on Gemini vectors above, the semantic half uses those embeddings instead, and the index records which
+              space it holds so the two are never mixed.
             </p>
           </div>
           <div>

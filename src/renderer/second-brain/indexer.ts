@@ -96,6 +96,8 @@ function emptyIndex(): KnowledgeIndex {
     docLengths: new Map(),
     embeddings: new Map(),
     embeddingModel: EMBEDDING_MODEL,
+    remoteEmbeddings: new Map(),
+    remoteEmbeddingModel: "",
     avgDocLength: 0,
     health: { ...EMPTY_HEALTH },
     builtAt: Date.now(),
@@ -1235,6 +1237,23 @@ function buildIncrementalIndex(
       conceptScores: concepts.scores,
     },
   };
+}
+
+/**
+ * Attaches the optional Gemini vectors to a built index. The model id is stored
+ * with them so a query from another space never mixes ranks with this one.
+ */
+export function withRemoteEmbeddings(
+  index: KnowledgeIndex,
+  modelId: string,
+  vectors: Map<string, Float32Array>,
+): KnowledgeIndex {
+  const remoteEmbeddings = new Map<string, Float32Array>();
+  for (const doc of index.docs) {
+    const vector = vectors.get(doc.id);
+    if (vector && vector.length > 0) remoteEmbeddings.set(doc.id, vector);
+  }
+  return { ...index, remoteEmbeddings, remoteEmbeddingModel: remoteEmbeddings.size ? modelId : "" };
 }
 
 export function buildIndex(docs: KnowledgeDoc[], options: BuildIndexOptions = {}): KnowledgeIndex | null {

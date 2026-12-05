@@ -43,7 +43,10 @@ export const DEFAULT_SETTINGS: BrainSettings = {
       ],
     },
     ollama: { enabled: false, url: "http://127.0.0.1:11434", model: "llama3.2" },
+    // Off by default: enabling this sends note text to Google for vectors.
+    embeddings: { enabled: false, model: "gemini-embedding-001", dimensions: 768 },
   },
+  aiBrain: { enabled: true, rootFolder: "AI Brain", reviewFolder: "project", maxIdeas: 5 },
 };
 
 export function defaultSettings(): BrainSettings {
@@ -56,7 +59,9 @@ export function defaultSettings(): BrainSettings {
       gemini: { ...DEFAULT_SETTINGS.ai.gemini },
       openrouter: { ...DEFAULT_SETTINGS.ai.openrouter, models: [...DEFAULT_SETTINGS.ai.openrouter.models] },
       ollama: { ...DEFAULT_SETTINGS.ai.ollama },
+      embeddings: { ...DEFAULT_SETTINGS.ai.embeddings },
     },
+    aiBrain: { ...DEFAULT_SETTINGS.aiBrain },
   };
 }
 
@@ -165,6 +170,33 @@ export function decodeBrainStore(raw: string): LoadedStore {
         ...(aiInput.ollama ?? {}),
         enabled: !!(aiInput.ollama?.enabled ?? settings.ollama?.enabled),
       },
+      embeddings: {
+        ...DEFAULT_SETTINGS.ai.embeddings,
+        ...(aiInput.embeddings ?? {}),
+        enabled: aiInput.embeddings?.enabled === true,
+        model:
+          typeof aiInput.embeddings?.model === "string" && aiInput.embeddings.model.trim()
+            ? aiInput.embeddings.model.trim().slice(0, 120)
+            : DEFAULT_SETTINGS.ai.embeddings.model,
+        dimensions: [768, 1536, 3072].includes(Number(aiInput.embeddings?.dimensions))
+          ? Number(aiInput.embeddings?.dimensions)
+          : DEFAULT_SETTINGS.ai.embeddings.dimensions,
+      },
+    };
+    const savedBrain = (settings.aiBrain ?? {}) as Partial<BrainSettings["aiBrain"]>;
+    const aiBrain: BrainSettings["aiBrain"] = {
+      enabled: savedBrain.enabled !== false,
+      rootFolder:
+        typeof savedBrain.rootFolder === "string" && savedBrain.rootFolder.trim()
+          ? savedBrain.rootFolder.trim().slice(0, 80)
+          : DEFAULT_SETTINGS.aiBrain.rootFolder,
+      reviewFolder:
+        typeof savedBrain.reviewFolder === "string"
+          ? savedBrain.reviewFolder.trim().slice(0, 80)
+          : DEFAULT_SETTINGS.aiBrain.reviewFolder,
+      maxIdeas: Number.isFinite(Number(savedBrain.maxIdeas))
+        ? Math.max(1, Math.min(10, Math.round(Number(savedBrain.maxIdeas))))
+        : DEFAULT_SETTINGS.aiBrain.maxIdeas,
     };
     if (!ai.manualModels.length) {
       const provider = ai.manualProvider;
@@ -196,6 +228,7 @@ export function decodeBrainStore(raw: string): LoadedStore {
           : [],
         redactSecrets: settings.redactSecrets !== false,
         ai,
+        aiBrain,
       },
     };
     return { store, recovered: false };

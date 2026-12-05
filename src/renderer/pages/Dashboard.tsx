@@ -1295,7 +1295,7 @@ export default function Dashboard({ userName, userEmail, onLogout, isPremium, on
   );
 
   const createSecondBrainNote = useCallback(
-    async (title: string, content: string, tags: string[] = []) => {
+    async (title: string, content: string, tags: string[] = [], folderId?: number) => {
       const newNote = await safeUpdate(
         () => window.api.createNoteDashboard(),
         "Could not create the draft note",
@@ -1307,6 +1307,7 @@ export default function Dashboard({ userName, userEmail, onLogout, isPremium, on
         name: title,
         content,
         tags,
+        ...(folderId !== undefined ? { folderId } : {}),
         preview: content
           .replace(/!\\[.*?\\]\\(.*?\\)/g, "")
           .replace(/[#*_`~\\[\\]]/g, "")
