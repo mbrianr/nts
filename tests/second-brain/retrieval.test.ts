@@ -119,6 +119,34 @@ test("search limit is honored and documents remain typed", () => {
   assert.equal(search(index!, "shared retrieval", { limit: 2 }).length, 2);
 });
 
+test("folder names are searchable and folder scope restricts the sources", () => {
+  const docs = [
+    makeDoc(0, {
+      title: "Recipes parser",
+      text: "# Recipes parser\n\nThe parser is the interesting part; the rest is CRUD.",
+      folder: "projects/recipes",
+    }),
+    makeDoc(1, {
+      title: "Graph metrics",
+      text: "# Graph metrics\n\nNotes, citations and reviewable changes in one graph.",
+      folder: "metrics",
+    }),
+  ];
+  const index = buildIndex(docs);
+  assert.ok(index);
+
+  // Asking about the folder by name must reach the notes filed inside it.
+  const byFolder = search(index!, "projects");
+  assert.ok(byFolder.some((hit) => hit.doc.id === docs[0].id));
+
+  const scoped = search(index!, "parser graph", { folder: "projects" });
+  assert.ok(scoped.length > 0);
+  assert.ok(scoped.every((hit) => hit.doc.folder === "projects/recipes"));
+
+  // A folder with no matching content returns nothing instead of other folders.
+  assert.equal(search(index!, "parser", { folder: "metrics" }).length, 0);
+});
+
 test("a Gemini query vector only ranks documents from the same vector space", () => {
   const docs = [
     makeDoc(0, { title: "Movilidad", text: "# Movilidad\n\nUn vehiculo privado y su mantenimiento." }),

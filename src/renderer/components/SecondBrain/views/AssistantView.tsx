@@ -16,6 +16,7 @@ interface Props {
 export default function AssistantView({ brain, seed, onSeedConsumed, onGoToTab }: Props) {
   const [question, setQuestion] = useState("");
   const [scope, setScope] = useState<"all" | "notes" | "sources">("all");
+  const [folder, setFolder] = useState("");
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const index = brain.index;
@@ -45,8 +46,17 @@ export default function AssistantView({ brain, seed, onSeedConsumed, onGoToTab }
     const value = question.trim();
     if (!value || brain.pendingChat) return;
     setQuestion("");
-    void brain.ask(value, scope);
+    void brain.ask(value, scope, folder || null);
   };
+
+  // Folder paths come from the index, so the picker always reflects what the
+  // assistant can actually read, not a stale list owned by another view.
+  const folderPaths = useMemo(() => {
+    if (!index) return [];
+    const paths = new Set<string>();
+    for (const doc of index.docs) if (doc.folder) paths.add(doc.folder);
+    return [...paths].sort((a, b) => a.localeCompare(b));
+  }, [index]);
 
   const ai = brain.store.settings.ai;
   const enabledProviders = AI_PROVIDER_ORDER.filter(
@@ -210,6 +220,17 @@ export default function AssistantView({ brain, seed, onSeedConsumed, onGoToTab }
                 <option value="all">All knowledge</option>
                 <option value="notes">Notes only</option>
                 <option value="sources">Sources only</option>
+              </select>
+            </label>
+            <label className="sb-scope">
+              Folder
+              <select value={folder} onChange={(event) => setFolder(event.target.value)}>
+                <option value="">All folders</option>
+                {folderPaths.map((path) => (
+                  <option key={path} value={path}>
+                    {path}
+                  </option>
+                ))}
               </select>
             </label>
             <div className="sb-composer-actions">

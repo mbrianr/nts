@@ -286,6 +286,9 @@ function analyzeDoc(doc: KnowledgeDoc): DocAnalysis {
   addWeighted(counts, tokenize(doc.title), 3);
   addWeighted(counts, doc.tags.flatMap((tag) => tokenize(tag)), 4);
   addWeighted(counts, tokenize(body), 1);
+  // The folder path is searchable text: "what is inside projects?" must reach
+  // the notes filed there even when the body never repeats the folder name.
+  if (doc.folder) addWeighted(counts, tokenize(doc.folder), 2);
   const length = Math.max(
     1,
     [...counts.values()].reduce((sum, value) => sum + value, 0),
