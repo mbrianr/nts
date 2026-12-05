@@ -49,14 +49,9 @@ export default function AssistantView({ brain, seed, onSeedConsumed, onGoToTab }
     void brain.ask(value, scope, folder || null);
   };
 
-  // Folder paths come from the index, so the picker always reflects what the
-  // assistant can actually read, not a stale list owned by another view.
-  const folderPaths = useMemo(() => {
-    if (!index) return [];
-    const paths = new Set<string>();
-    for (const doc of index.docs) if (doc.folder) paths.add(doc.folder);
-    return [...paths].sort((a, b) => a.localeCompare(b));
-  }, [index]);
+  // The hook derives these from the folder table, so empty folders are
+  // selectable too, not just folders that happen to contain indexed notes.
+  const folderPaths = brain.folderOptions;
 
   const ai = brain.store.settings.ai;
   const enabledProviders = AI_PROVIDER_ORDER.filter(

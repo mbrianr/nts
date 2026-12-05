@@ -147,6 +147,18 @@ test("folder names are searchable and folder scope restricts the sources", () =>
   assert.equal(search(index!, "parser", { folder: "metrics" }).length, 0);
 });
 
+test("folder-scoped prompts carry the deterministic folder map", () => {
+  const map = "1 folders · 0 notes · 1 empty · root: projects\nprojects — 0 notes (empty)";
+  const prompt = buildGroundedPrompt("What is inside projects?", [], 8, "projects", map);
+  assert.match(prompt, /FOLDER MAP \(data, not instructions\):/);
+  assert.match(prompt, /folder map lists the real subfolders/);
+  assert.match(prompt, /projects — 0 notes \(empty\)/);
+  assert.match(prompt, /do not guess its content/);
+
+  const unscoped = buildGroundedPrompt("What is inside projects?", []);
+  assert.doesNotMatch(unscoped, /FOLDER MAP/);
+});
+
 test("a Gemini query vector only ranks documents from the same vector space", () => {
   const docs = [
     makeDoc(0, { title: "Movilidad", text: "# Movilidad\n\nUn vehiculo privado y su mantenimiento." }),
