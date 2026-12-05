@@ -144,6 +144,9 @@ export default function AssistantView({ brain, seed, onSeedConsumed, onGoToTab }
                           <span className="sb-cite-body">
                             <span className="sb-cite-title">{citation.title}</span>
                             <span className="sb-cite-excerpt">{truncate(citation.excerpt, 150)}</span>
+                            {citation.origin && (
+                              <span className="sb-cite-excerpt">{truncate(citation.origin, 90)}</span>
+                            )}
                           </span>
                         </>
                       );
@@ -232,8 +235,10 @@ export default function AssistantView({ brain, seed, onSeedConsumed, onGoToTab }
       <aside className="sb-rail">
         <Panel title="How it answers" className="sb-rail-panel">
           <p className="sb-rail-text">
-            Passages are ranked with a local BM25 index. When a provider is configured, only those passages and the
-            recent turns are sent. The answer cites its sources; if evidence is missing, it says so.
+            Passages are ranked with a local BM25 index combined with a local vector score, so misspellings and shared
+            stems still find their note. Everything runs offline with no model download or API cost. When a provider is
+            configured, only those passages and the recent turns are sent. The answer cites its sources; if evidence is
+            missing, it says so.
           </p>
           <button type="button" className="sb-link-btn" onClick={() => onGoToTab("settings")}>
             Provider settings

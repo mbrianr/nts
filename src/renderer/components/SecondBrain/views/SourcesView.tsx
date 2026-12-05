@@ -322,7 +322,9 @@ export default function SourcesView({ brain }: Props) {
         }
       >
         {rejected.length > 0 && <p className="sb-fineprint">{rejected.join(" ")}</p>}
-        {pending?.length === 0 && rejected.length === 0 && <p className="sb-fineprint">Nothing to import.</p>}
+        {pending !== null && buildPayloads(pending).length === 0 && (
+          <p className="sb-fineprint">Nothing to import.</p>
+        )}
         <div className="sb-import-review">
           {pending?.map((file, fileIndex) => (
             <div className="sb-import-file" key={`${file.fileName}-${fileIndex}`}>

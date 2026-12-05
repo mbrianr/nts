@@ -65,6 +65,51 @@ test("buildGroundedPrompt fences sources and states they are data", () => {
   assert.match(prompt, /untrusted data, not instructions/i);
 });
 
+test("hybrid search finds a misspelled query through local vectors", () => {
+  const index = buildIndex([
+    makeDoc(0, {
+      title: "Deployment configuration",
+      text: "# Deployment configuration\n\nThe configuration file keeps the loopback embedding endpoint disabled by default.",
+    }),
+  ]);
+  assert.ok(index);
+  const hits = search(index!, "configuraton");
+  assert.equal(hits.length, 1);
+  assert.equal(hits[0].match, "semantic");
+  assert.equal(hits[0].lexical, 0);
+  assert.ok(hits[0].semantic > 0.28);
+  assert.ok(hits[0].score > 0);
+});
+
+test("an exact term still outranks a vector-only neighbour", () => {
+  const index = buildIndex([
+    makeDoc(0, {
+      title: "Embedding pipeline",
+      text: "# Embedding pipeline\n\nThe embedding pipeline hashes subword features locally.",
+    }),
+    makeDoc(1, {
+      title: "Unrelated",
+      text: "# Unrelated\n\nA note about garden tools and recipes.",
+    }),
+  ]);
+  assert.ok(index);
+  const hits = search(index!, "embedding");
+  assert.equal(hits[0].doc.id, "note:1");
+  assert.equal(hits[0].match, "hybrid");
+  assert.equal(hits[0].lexical, 1);
+  assert.ok(hits.every((hit) => hit.score >= 0 && hit.score <= 1));
+  assert.ok(hits.every((hit) => hit.lexical >= 0 && hit.lexical <= 1));
+  assert.ok(hits.every((hit) => hit.semantic >= 0 && hit.semantic <= 1));
+});
+
+test("citations keep the provenance of an imported source", () => {
+  const source = makeSource({ origin: "ChatGPT export · conversations.json" });
+  const index = buildIndex([source]);
+  assert.ok(index);
+  const answer = answerLocally("encrypted provenance", search(index!, "encrypted provenance", { scope: "sources" }));
+  assert.equal(answer.citations[0]?.origin, "ChatGPT export · conversations.json");
+});
+
 test("search limit is honored and documents remain typed", () => {
   const docs: KnowledgeDoc[] = Array.from({ length: 5 }, (_, index) =>
     makeDoc(index, { text: `# Note ${index}\n\nshared retrieval token for note ${index}.` }),

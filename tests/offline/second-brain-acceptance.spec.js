@@ -189,6 +189,17 @@ test("import, draft, link, restore and research diff stay reviewable", async () 
       .poll(() => page.locator(".sb-header-meta").textContent(), { timeout: 15000 })
       .toMatch(/3 docs ·/);
 
+    // A misspelled term has no exact BM25 match; the local vector score must
+    // still retrieve the sources and the answer must cite them.
+    await nav.getByRole("button", { name: /Assistant/ }).click();
+    await page.getByPlaceholder("Ask about a decision, a concept, a project…").fill("encryptd snapshots");
+    await page.getByRole("button", { name: "Ask", exact: true }).click();
+    const answer = page.locator(".sb-msg-assistant").last();
+    await expect(answer).toBeVisible();
+    await expect(answer).toContainText("Architecture decisions");
+    await expect(answer.locator(".sb-citations .sb-cite-title").first()).toBeVisible();
+    await nav.getByRole("button", { name: /Sources/ }).click();
+
     await page.getByRole("button", { name: /Analyze 1 new/ }).click();
     await nav.getByRole("button", { name: /Review/ }).click();
     const draftCard = page

@@ -84,6 +84,9 @@ export interface KnowledgeIndex {
   idf: Map<string, number>;
   docTermCounts: Map<string, Map<string, number>>;
   docLengths: Map<string, number>;
+  /** docId -> local hashed embedding, used to rank beyond exact terms. */
+  embeddings: Map<string, Float32Array>;
+  embeddingModel: string;
   avgDocLength: number;
   health: KnowledgeHealth;
   builtAt: number;
@@ -240,6 +243,8 @@ export interface Citation {
   excerpt: string;
   score: number;
   noteId?: number;
+  /** Provenance of an imported source, so a citation can be traced back. */
+  origin?: string;
 }
 
 export interface ChatMessage {

@@ -1,8 +1,9 @@
 /**
- * Grounded retrieval: BM25F ranking, passage snippets, extractive answers and
- * an optional, strictly loopback-only Ollama provider.
+ * Grounded retrieval: hybrid BM25F + local-embedding ranking, passage snippets,
+ * extractive answers with citations and a fenced prompt for cloud providers.
  */
 
+import { cosineSimilarity, embedText } from "./embeddings";
 import type { Citation, DocChunk, KnowledgeDoc, KnowledgeIndex } from "./types";
 import {
   fold,
@@ -15,6 +16,14 @@ import {
 const K1 = 1.2;
 const B = 0.75;
 const MAX_HITS = 8;
+/** Final score is a weighted sum of normalised BM25 and embedding cosine. */
+const LEXICAL_WEIGHT = 0.72;
+const SEMANTIC_WEIGHT = 0.28;
+/** Cosine below this is noise from shared trigrams, not a plausible match. */
+const MIN_SEMANTIC = 0.2;
+/** Vector-only hits are useful recall but rank below any lexical match. */
+const SEMANTIC_ONLY_SCALE = 0.6;
+const MAX_BOOST = 0.8;
 
 export interface SearchOptions {
   scope?: "all" | "notes" | "sources";
@@ -25,10 +34,16 @@ export interface SearchOptions {
 
 export interface SearchHit {
   doc: KnowledgeDoc;
+  /** Hybrid score, 0..1. */
   score: number;
   chunk?: DocChunk;
   snippet: string;
   heading: string;
+  /** Normalised BM25 contribution, 0..1. */
+  lexical: number;
+  /** Cosine against the local embedding, 0..1. */
+  semantic: number;
+  match: "lexical" | "semantic" | "hybrid";
 }
 
 function chunkScore(chunk: DocChunk, queryTokens: string[], idf: Map<string, number>): number {
@@ -61,37 +76,48 @@ function snippetOf(text: string, queryTokens: string[], max = 280): string {
 export function search(index: KnowledgeIndex, query: string, options: SearchOptions = {}): SearchHit[] {
   const queryTokens = [...new Set(tokenize(query))].filter((token) => token.length > 1);
   if (queryTokens.length === 0) return [];
+  const queryVector = embedText(query);
   const scope = options.scope ?? "all";
   const excluded = new Set(options.excludeNoteIds ?? []);
   const tag = options.tag ? fold(options.tag) : null;
   const limit = options.limit ?? MAX_HITS;
   const foldedQuery = fold(query).trim();
 
-  const hits: SearchHit[] = [];
+  const candidates: {
+    doc: KnowledgeDoc;
+    lexical: number;
+    semantic: number;
+    boost: number;
+    chunk?: DocChunk;
+  }[] = [];
+
   for (const doc of index.docs) {
     if (scope === "notes" && doc.kind !== "note") continue;
     if (scope === "sources" && doc.kind !== "source") continue;
     if (doc.noteId !== undefined && excluded.has(doc.noteId)) continue;
     if (tag && !doc.tags.some((value) => fold(value) === tag)) continue;
 
+    let lexical = 0;
     const counts = index.docTermCounts.get(doc.id);
-    if (!counts) continue;
-    const length = index.docLengths.get(doc.id) ?? 1;
-    let score = 0;
-    for (const token of queryTokens) {
-      const tf = counts.get(token);
-      if (!tf) continue;
-      const idf = index.idf.get(token) ?? 0.2;
-      score += (idf * tf * (K1 + 1)) / (tf + K1 * (1 - B + (B * length) / (index.avgDocLength || 1)));
+    if (counts) {
+      const length = index.docLengths.get(doc.id) ?? 1;
+      for (const token of queryTokens) {
+        const tf = counts.get(token);
+        if (!tf) continue;
+        const idf = index.idf.get(token) ?? 0.2;
+        lexical += (idf * tf * (K1 + 1)) / (tf + K1 * (1 - B + (B * length) / (index.avgDocLength || 1)));
+      }
     }
-    if (score <= 0) continue;
+    const semantic = cosineSimilarity(queryVector, index.embeddings.get(doc.id));
+    if (lexical <= 0 && semantic < MIN_SEMANTIC) continue;
 
-    const plain = markdownToPlain(doc.text);
     let boost = 0;
-    if (foldedQuery && fold(doc.title).includes(foldedQuery)) boost += 0.5;
-    if (foldedQuery && foldedQuery.length > 5 && fold(plain).includes(foldedQuery)) boost += 0.35;
-    if (doc.tags.some((value) => fold(value) === foldedQuery)) boost += 0.3;
-    score *= 1 + Math.min(0.8, boost);
+    if (lexical > 0 && foldedQuery) {
+      const plain = markdownToPlain(doc.text);
+      if (fold(doc.title).includes(foldedQuery)) boost += 0.5;
+      if (foldedQuery.length > 5 && fold(plain).includes(foldedQuery)) boost += 0.35;
+      if (doc.tags.some((value) => fold(value) === foldedQuery)) boost += 0.3;
+    }
 
     const chunks = index.chunksByDoc.get(doc.id) ?? [];
     let bestChunk: DocChunk | undefined;
@@ -103,15 +129,51 @@ export function search(index: KnowledgeIndex, query: string, options: SearchOpti
         bestChunk = chunk;
       }
     }
+    // A vector-only hit has no shared term, so its snippet comes from the
+    // passage closest to the query instead of the first one.
+    if (bestChunkScore <= 0 && semantic >= MIN_SEMANTIC && chunks.length) {
+      let bestCosine = -1;
+      for (const chunk of chunks) {
+        const value = cosineSimilarity(queryVector, embedText(`${chunk.heading} ${chunk.text}`));
+        if (value > bestCosine) {
+          bestCosine = value;
+          bestChunk = chunk;
+        }
+      }
+    }
 
-    hits.push({
-      doc,
-      score,
-      chunk: bestChunk,
-      snippet: snippetOf(bestChunk?.text || doc.text, queryTokens),
-      heading: bestChunk?.heading ?? "",
-    });
+    candidates.push({ doc, lexical, semantic, boost: Math.min(MAX_BOOST, boost), chunk: bestChunk });
   }
+
+  let maxLexical = 0;
+  for (const candidate of candidates) {
+    if (candidate.lexical > 0) {
+      maxLexical = Math.max(maxLexical, candidate.lexical * (1 + candidate.boost));
+    }
+  }
+
+  const hits: SearchHit[] = candidates.map((candidate) => {
+    const lexical = maxLexical > 0 ? Math.min(1, (candidate.lexical * (1 + candidate.boost)) / maxLexical) : 0;
+    const score =
+      lexical > 0
+        ? LEXICAL_WEIGHT * lexical + SEMANTIC_WEIGHT * candidate.semantic
+        : SEMANTIC_WEIGHT * candidate.semantic * SEMANTIC_ONLY_SCALE;
+    return {
+      doc: candidate.doc,
+      score,
+      chunk: candidate.chunk,
+      snippet: snippetOf(candidate.chunk?.text || candidate.doc.text, queryTokens),
+      heading: candidate.chunk?.heading ?? "",
+      lexical,
+      semantic: candidate.semantic,
+      match:
+        lexical > 0 && candidate.semantic >= MIN_SEMANTIC
+          ? "hybrid"
+          : lexical > 0
+            ? "lexical"
+            : "semantic",
+    };
+  });
 
   hits.sort((a, b) => b.score - a.score || a.doc.title.localeCompare(b.doc.title));
   return hits.slice(0, limit);
@@ -139,6 +201,7 @@ export function answerLocally(query: string, hits: SearchHit[]): { text: string;
         excerpt: hit.snippet,
         score: hit.score,
         noteId: hit.doc.noteId,
+        origin: hit.doc.origin,
       });
       citationIndex.set(hit.doc.id, citations.length);
     }

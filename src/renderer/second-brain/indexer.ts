@@ -3,6 +3,7 @@
  * RAKE-style concepts, related documents and health metrics. No network.
  */
 
+import { EMBEDDING_MODEL, embedDocument } from "./embeddings";
 import { hashText } from "./ids";
 import {
   chunkDocument,
@@ -93,6 +94,8 @@ function emptyIndex(): KnowledgeIndex {
     idf: new Map(),
     docTermCounts: new Map(),
     docLengths: new Map(),
+    embeddings: new Map(),
+    embeddingModel: EMBEDDING_MODEL,
     avgDocLength: 0,
     health: { ...EMPTY_HEALTH },
     builtAt: Date.now(),
@@ -224,6 +227,7 @@ export interface DocAnalysis {
   fingerprint: string;
   termCounts: Map<string, number>;
   length: number;
+  embedding: Float32Array;
   chunks: DocChunk[];
   phrases: Map<string, PhraseStats>;
   techLabels: string[];
@@ -310,6 +314,7 @@ function analyzeDoc(doc: KnowledgeDoc): DocAnalysis {
     fingerprint: docFingerprint(doc),
     termCounts: counts,
     length,
+    embedding: embedDocument(doc),
     chunks,
     phrases,
     techLabels,
@@ -750,6 +755,7 @@ function buildIndexInternal(
 
     index.docTermCounts.set(doc.id, analysis.termCounts);
     index.docLengths.set(doc.id, analysis.length);
+    index.embeddings.set(doc.id, analysis.embedding);
     totalLength += analysis.length;
 
     for (const token of analysis.termCounts.keys()) {
@@ -991,6 +997,7 @@ function buildIncrementalIndex(
     index.byId.set(doc.id, doc);
     index.docTermCounts.set(doc.id, analysis.termCounts);
     index.docLengths.set(doc.id, analysis.length);
+    index.embeddings.set(doc.id, analysis.embedding);
     totalLength += analysis.length;
 
     for (const token of analysis.termCounts.keys()) {

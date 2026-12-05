@@ -265,6 +265,7 @@ test("every import format goes through the review dialog and the range is honore
     await expect(review).toBeVisible();
     await expect(review).toContainText("PDF decoding is not implemented yet");
     await expect(review).toContainText("This file is not valid JSON");
+    await expect(review).toContainText("Nothing to import.");
     await expect(review.getByRole("button", { name: "Import 0", exact: true })).toBeDisabled();
     await review.getByRole("button", { name: "Cancel", exact: true }).click();
     await expect(review).toBeHidden();

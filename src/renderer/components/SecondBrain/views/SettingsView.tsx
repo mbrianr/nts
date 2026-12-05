@@ -601,8 +601,9 @@ export default function SettingsView({ brain, notes, accountKey }: Props) {
           <div>
             <h4>Retrieval</h4>
             <p>
-              BM25F over weighted title, tags and body fields, with passage-level snippets. Queries are accent-folded
-              and plural-folded for Spanish and English.
+              BM25F over weighted title, tags and body fields, combined with local hashed subword embeddings. Queries
+              are accent-folded and plural-folded for Spanish and English. Vectors are built in this window, with no
+              model download and no API cost; this is not a neural model, so synonyms are not understood.
             </p>
           </div>
           <div>
