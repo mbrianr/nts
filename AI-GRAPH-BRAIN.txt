@@ -1,0 +1,302 @@
+BRAIN GRAPH IA — TODO LO QUE HACE
+=================================
+
+Documento técnico-funcional del workspace "Brain Graph IA" de NTS.
+Describe lo que hace el código hoy, no lo que podría llegar a hacer.
+
+
+1. QUÉ ES
+---------
+Un workspace dentro de NTS que convierte tus notas en una memoria de trabajo:
+índice local, agentes, revisión, research, ideas, plan, mapa y asistente.
+La regla general es: el motor local propone y tú decides. La única zona donde
+la IA puede escribir sola es la carpeta raíz configurada (por defecto
+"AI Brain"). Tus notas fuera de AI Brain se leen, pero no se editan ni se
+mueven automáticamente.
+
+Pestañas: Overview · Assistant · Review · Research · Sources · Agents · Map ·
+Activity · Settings (engranaje).
+
+
+2. FRONTERA AI BRAIN (MUY IMPORTANTE)
+-------------------------------------
+- Fuente de lectura: todas las notas de texto que estén FUERA de la carpeta
+  raíz de AI Brain.
+- Zona de escritura de la IA: dentro de AI Brain (Ideas, Research, Plans,
+  carpetas de concepto, borradores, etc.).
+- Las notas de AI Brain no se usan como material para ideas, plan ni clústeres.
+- Auto-triage NUNCA aplica tags ni mueve notas que estén fuera de AI Brain.
+  Esas sugerencias quedan en Review para que las aceptes a mano.
+- El research automático solo hace append en notas que ya viven dentro de
+  AI Brain. Si el brief nace de una nota tuya, el resultado se crea como nota
+  nueva "Research — …" dentro de AI Brain/Research.
+- El plan siempre se guarda en AI Brain/Plans.
+- Las carpetas de concepto siempre se crean dentro de AI Brain.
+- Nada borra notas tuyas: las únicas escrituras posibles son crear notas en
+  AI Brain, añadir tags/mover nota (solo si aceptas), y aplicar un diff de
+  research (solo si aceptas o si la nota ya está en AI Brain con auto-research).
+
+
+3. ÍNDICE LOCAL (lo que alimenta todo)
+--------------------------------------
+Se construye sin red, en el renderer, al abrir el workspace y cuando cambian
+las notas.
+
+- Solo entran notas de texto: se excluyen notas borradas, notas de dibujo
+  ("noteType" distinto de "text") y las notas marcadas como excluidas en
+  Settings.
+- También entran las fuentes importadas (conversaciones/documentos).
+- Por cada documento calcula:
+  · campos ponderados (título, tags, cuerpo) para búsqueda BM25F (k1=1.2, b=0.75)
+  · chunks por secciones con sus tokens
+  · conceptos estilo RAKE (tecnologías, conceptos, proyectos, entidades),
+    hasta 90 conceptos, con menciones y documentos
+  · relaciones entre documentos por términos compartidos (máx. 8 por nota,
+    score mínimo 0.12)
+  · embeddings locales deterministas (hash) para similitud; opcionalmente
+    vectores de Gemini si se activan los tres permisos
+  · métricas de salud: notas, fuentes, conceptos, conexiones, cobertura
+- El índice vive en memoria del renderer; se reconstruye por firma de notas
+  (id, título, updatedAt, tags, carpeta) reutilizando cuerpos cacheados.
+- Progreso visible en la cabecera ("N docs · M concepts · indexed …").
+
+
+4. AGENTES (10)
+---------------
+Cada agente es una pasada determinista sobre el índice: no llaman al modelo,
+no editan cuerpos y devuelven sugerencias revisables. "Run all agents" los
+ejecuta todos, registra el run (inicio/fin/estado/nº sugerencias) y hace merge
+sin duplicar (huella estable por tipo, nota, carpeta, título, tags, etc.).
+
+1) Importer — Sources → notas
+   - distillSources: propone una nota destilada desde una fuente importada.
+   - analyzeSources: conecta una fuente con notas relacionadas.
+2) Organizer — Tags y estructura
+   - suggestTags: tags recurrentes que faltan en una nota.
+   - suggestFolders: propone mover una nota sin carpeta a donde ya viven sus
+     relaciones.
+   - suggestConceptFolders: agrupa notas que comparten un concepto y propone
+     una carpeta DENTRO DE AI BRAIN con una nota "Concept — …" que enlaza las
+     originales. Mínimo 4 notas, máximo 12 por carpeta, máximo 8 carpetas por
+     pasada; no mueve tus notas.
+3) Connector — Relaciones
+   - suggestLinks: notas que comparten tema y no se enlazan; propone enlace.
+4) Reviewer — Control de calidad
+   - detectDuplicates: mismo título o contenido casi idéntico (no fusiona).
+   - detectContradictions: afirmaciones que se contradicen entre notas.
+5) Researcher — Huecos
+   - detectGaps: enlaces rotos, stubs y preguntas abiertas; propone briefs.
+6) Writer — Borradores
+   - suggestSummaries: resumen extractivo de notas largas (sin inventar).
+7) Summarizer — Síntesis
+   - synthesizeConcepts: agrupa notas alrededor de un concepto y redacta una
+     página de síntesis (borrador).
+8) Updater — Frescura
+   - detectStale: años/versiones antiguas en notas operativas.
+9) Programmer — Código y comandos
+   - findCodeIssues: bloques de código sin explicar y comandos destructivos.
+10) Planner — Todo el vault
+   - planVault: lee TODAS las notas fuera de AI Brain y reúne las propuestas de
+     tags, carpetas, enlaces, gaps, duplicados, stale, carpetas de concepto y
+     síntesis, filtradas a notas de usuario.
+   - El texto del plan lo escribe el modelo (ver punto 8).
+
+Las sugerencias se agrupan en Review por tipo:
+link, tag, folder, cluster (Concept folder), gap, duplicate, contradiction,
+stale, synthesis, summary, code, plan (plan es una síntesis con tag "plan").
+
+
+5. REVIEW (la cola de decisiones)
+---------------------------------
+- Filtros por estado: abiertas, aceptadas, descartadas.
+- Cada tarjeta muestra tipo, título, detalle, evidencia y confianza.
+- Acciones:
+  · enlace: previsualiza el cambio y lo aplica guardando antes un snapshot.
+  · tag: añade tags sin tocar el cuerpo.
+  · folder: mueve la nota (metadatos, cuerpo intacto).
+  · cluster: crea carpeta en AI Brain + nota de concepto con enlaces.
+  · gap: crea un brief de research en la pestaña Research.
+  · síntesis/summary/plan: crea una nota nueva en AI Brain (Plans/Drafts/…).
+  · duplicado/contradicción/stale/code: se marcan revisadas, no se editan.
+- Descartar y restaurar conserva la decisión entre ejecuciones.
+- Auto-triage (opcional): acepta sin clic las propuestas seguras (tag, folder,
+  cluster, gap y plan), máximo 20 por pasada, priorizando plan > cluster >
+  folder > gap > tag. Tags y movimientos solo se auto-aplican dentro de
+  AI Brain.
+- Research updates: los diffs pendientes se revisan y aplican desde aquí.
+
+
+6. RESEARCH
+-----------
+- Briefs con objetivo, preguntas, prioridad, origen (nota) y estado:
+  queued, dispatched, running, completed, failed, canceled.
+- Puedes crear un brief a mano o desde un gap. Ejecutar usa el proveedor
+  configurado; se puede cancelar. También se puede pegar un resultado.
+- Con resultado:
+  · "Prepare update" genera un diff (append o replace) contra la nota origen,
+    con hash base para detectar conflictos.
+  · Aplicar escribe el cambio y guarda un snapshot previo (restaurable desde
+    Activity). Si la nota cambió desde el diff, se rechaza.
+  · "Draft note" convierte el resultado en una nota "Research — …" dentro de
+    AI Brain/Research (sin tocar la nota origen).
+- Automático (toggle "Run research briefs"):
+  · ejecuta 1 brief cada 10 minutos;
+  · si el origen está dentro de AI Brain, prepara y aplica el append solo;
+  · si el origen es una nota tuya, el resultado se guarda como nota nueva en
+    AI Brain/Research, nunca se añade a tu nota;
+  · briefs sin origen también generan nota de research.
+- Cooldowns y límite diario de peticiones se comparten con ideas y plan.
+
+
+7. IDEAS (Generate idea notes)
+------------------------------
+- Lee SOLO notas fuera de AI Brain (hasta 24 por pasada, extractos de 1.200
+  caracteres), con cursor persistente para cubrir todo el vault con el tiempo.
+- El prompt pide ideas accionables (siguiente paso, decisión, diseño, riesgo o
+  pregunta abierta), sin inventar fuentes/fechas.
+- Devuelve hasta maxIdeas (5 por defecto) ideas; cada una es una sugerencia
+  "Idea — título" con tag "idea", que se crea en AI Brain/Ideas.
+- Automático: 1 pasada cada 15 minutos, con tope diario del proveedor. En
+  automático se aceptan solas (hasta 5 por pasada); si está apagado, quedan
+  como borradores en Review.
+- No organiza, no mueve, no etiqueta tus notas.
+
+
+8. PLAN ESCRITO POR EL MODELO
+-----------------------------
+- Automatización "Planner sweep" (apagada por defecto) o botón "Write model
+  plan" en Agents.
+- Contexto acotado: nº de notas y carpetas, lista de carpetas, 8 temas
+  principales con notas de ejemplo, hasta 20 huérfanas, 15 enlaces rotos y una
+  muestra rotativa de 12 extractos (900 caracteres). No se envían 5.000 notas.
+- El modelo devuelve un Markdown con: Topics, Missing notes (máx. 5), Orphans
+  and broken links, Next actions. Se valida (título + secciones, máx. 14.000
+  caracteres); si no cumple, no se guarda.
+- Se guarda como sugerencia "Plan — AAAA-MM-DD" (tag "plan", carpeta "Plans").
+  Con auto-triage se crea sola en AI Brain/Plans; si no, queda en Review.
+- Throttle: 1 plan cada 10 minutos; cursor persistente para rotar la muestra.
+- Con fallback de proveedor activo, si Gemini falla o agota cuota, el plan se
+  pide a OpenRouter o a Ollama sin cambiar nada más.
+
+
+9. ASSISTANT
+------------
+- Preguntas sobre tu conocimiento con alcance: todo, solo notas, solo fuentes,
+  y filtro opcional por carpeta (incluye el mapa de esa carpeta, con carpetas
+  vacías y títulos, para que el modelo sepa qué existe).
+- Recuperación local (BM25 + vectores) y respuesta con citas; si no hay
+  proveedor, intenta responder con el motor local. Botón de parar y limpiar
+  conversación.
+- No inventa citas: las citas apuntan a notas/fuentes reales y se limpian si
+  la nota se borra o excluye.
+- Tres flujos de authoring:
+  · Write: el modelo propone un plan de nota (título, carpeta, tags, cuerpo),
+    se valida localmente, verifica wikilinks y crea la nota en AI Brain.
+  · Expand: extiende una nota con notas relacionadas y entrega un diff
+    revisable; al aplicar guarda snapshot.
+  · Draft desde research: convierte un resultado en nota de AI Brain.
+- Atajos/sugerencias a partir de conceptos frecuentes.
+
+
+10. SOURCES (importación)
+-------------------------
+- Importa archivos (arrastrar o selector): exportaciones de ChatGPT, Claude,
+  Gemini, Cursor u "Other"; Markdown, TXT y exportaciones de NTS.
+- También permite pegar una conversación con título y proveedor.
+- Antes de importar: vista previa, selección de conversaciones y rango de
+  mensajes (from/to), rechazo de binarios y aviso de archivos no soportados.
+- Redacción opcional de secretos (claves, tokens, JWT, cabeceras, cadenas de
+  conexión) antes de guardar.
+- Bandeja: fuentes no procesadas; buscar, previsualizar, borrar.
+- El agente Importer propone destilar una fuente a nota y conectarla con notas
+  relacionadas; al aceptar se marca como procesada.
+- Borrar una fuente elimina su contenido y citas asociadas; no toca notas.
+
+
+11. MAP
+-------
+- Visualización del grafo en dos modos: conceptos y notas.
+- Nodos con tamaño por peso/grado, disposición radial, aristas por relaciones.
+- Permite abrir una nota, lanzar una pregunta sobre un concepto/nodo y navegar
+  por temas; el grafo se alimenta del índice local (no hay servicio externo).
+
+
+12. ACTIVITY
+------------
+- Historial de eventos por tipo: agentes, review, edits, research, import,
+  chat, settings; agrupado por día.
+- Guarda snapshots de versiones (antes/después) y permite restaurar una versión
+  anterior de una nota; la restauración también queda registrada.
+- Sirve de auditoría de lo que hizo la IA y de lo que aceptaste tú.
+
+
+13. AUTOMATIZACIONES
+--------------------
+Interruptores en Agents → Automations (se ejecutan tras reconstruir el índice,
+como máximo cada 10 minutos por automatización; son locales y solo llenan la
+cola de Review):
+- Duplicate watch (on por defecto)
+- Link opportunities (on por defecto)
+- Gap scan (off)
+- Concept folders (off)
+- Planner sweep (off; además escribe el plan con el modelo)
+- Freshness scan (off)
+
+Interruptores de política (Agents, apagados por defecto):
+- Auto-triage safe suggestions
+- Run research briefs
+- Generate idea notes
+Al encenderlos, la cola se vacía sola en lo seguro y las notas nuevas se crean
+solo dentro de AI Brain. Lo que tocaría tus notas queda pendiente.
+
+
+14. PROVEEDORES, PRIVACIDAD Y LÍMITES
+-------------------------------------
+- Orden automático: Gemini → OpenRouter (solo modelos gratis :free) → Ollama
+  instalado. En modo manual se usa tu lista ordenada.
+- "Automatic fallback" (on por defecto): ante error, cuota agotada (429),
+  modelo no disponible o falta de clave, pasa al siguiente modelo/proveedor.
+  No cambia de proveedor si la petición fue cancelada o inválida.
+- "Allow cloud providers" debe estar on para Gemini/OpenRouter; sin él, todo
+  queda en Ollama o en el motor local.
+- Límite diario por proveedor: dailyRequestLimit (30 por defecto).
+- Claves API solo en el proceso principal; nunca en notas, logs ni renderer.
+- Embeddings Gemini son opcionales y requieren 3 permisos; si no, vectores
+  locales.
+- Settings permite excluir notas del índice (no se leen), redactar secretos al
+  importar, ver tamaño del store, exportar un snapshot y borrar los datos de
+  IA de la cuenta (no borra notas, carpetas ni claves).
+- Persistencia: store cifrado y por cuenta; el guardado con debounce se vuelca
+  al salir del workspace para no perder toggles ni ajustes recientes.
+
+
+15. ARCHIVOS CLAVE
+------------------
+src/renderer/second-brain/
+  indexer.ts        índice, conceptos, relaciones, salud
+  detectors.ts      detectores y sugerencias
+  agents.ts         catálogo de agentes y huellas
+  planner.ts        pasada del Planner (acciones)
+  planning.ts       prompt, contexto y parser del plan del modelo
+  ideas.ts          prompt/parseo de ideas
+  research.ts       briefs, prompts, diffs
+  authoring.ts      planes de nota y validación
+  retrieval.ts      búsqueda y respuesta local
+  folderMap.ts      mapa de carpetas para el asistente
+  store.ts          ajustes, automatizaciones, persistencia
+  useSecondBrain.ts orquestación, efectos automáticos y límites
+src/main/ai/        proveedores, fallback, claves, límites diarios, embeddings
+src/renderer/components/SecondBrain/  UI de las pestañas
+
+
+16. QUÉ NO HACE
+---------------
+- No modifica tus notas fuera de AI Brain por su cuenta.
+- No mueve ni renombra carpetas tuyas.
+- No borra notas, fuentes ni claves al limpiar datos de IA.
+- No envía nada a la nube sin "Allow cloud providers" y sin proveedor elegido.
+- No usa modelos OpenRouter de pago.
+- No lee notas de dibujo ni notas excluidas.
+- No fusiona duplicados automáticamente.
+- No garantiza que el modelo acierte: todo lo que toca tus notas pasa por
+  Review o por tu aceptación (salvo lo indicado dentro de AI Brain).

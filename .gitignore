@@ -1,8 +1,8 @@
 .env
 // ignorar node node_modules
 node_modules/
-.agent
-.agents
+# .agent
+# .agents
 dist
 dist/
 build/
@@ -44,5 +44,5 @@ yarn.lock
 
 
 # agent instructions (kept local; AGENTS.md is committed)
-agents.md
-AGENTS.md
+# agents.md
+# AGENTS.md
