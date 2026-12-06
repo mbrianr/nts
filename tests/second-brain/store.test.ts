@@ -75,6 +75,29 @@ test("store round-trips through the account-scoped key", () => {
   assert.equal(loaded.store.settings.redactSecrets, true);
 });
 
+test("automation policy starts off and round-trips", () => {
+  memory.clear();
+  failWrites = false;
+  const store = emptyStore();
+  assert.equal(store.settings.automation.autoTriage, false);
+  assert.equal(store.settings.automation.autoResearch, false);
+  assert.equal(store.settings.automation.autoIdeas, false);
+  store.settings.automation.autoTriage = true;
+  store.settings.automation.autoIdeas = true;
+  store.settings.automation.lastResearchAt = 123;
+  store.settings.automation.lastIdeasAt = 456;
+  store.settings.automation.lastIdeasDocId = "note:42";
+  const saved = saveBrainStore("policy@example.com", store);
+  assert.equal(saved.ok, true);
+  const loaded = loadBrainStore("policy@example.com");
+  assert.equal(loaded.store.settings.automation.autoTriage, true);
+  assert.equal(loaded.store.settings.automation.autoResearch, false);
+  assert.equal(loaded.store.settings.automation.autoIdeas, true);
+  assert.equal(loaded.store.settings.automation.lastResearchAt, 123);
+  assert.equal(loaded.store.settings.automation.lastIdeasAt, 456);
+  assert.equal(loaded.store.settings.automation.lastIdeasDocId, "note:42");
+});
+
 test("corrupt storage recovers to an empty workspace", () => {
   memory.clear();
   failWrites = false;

@@ -15,6 +15,9 @@ interface Props {
 
 export default function AssistantView({ brain, seed, onSeedConsumed, onGoToTab }: Props) {
   const [question, setQuestion] = useState("");
+  const [notePrompt, setNotePrompt] = useState("");
+  const [writeOpen, setWriteOpen] = useState(false);
+  const [expandOpen, setExpandOpen] = useState(false);
   const [scope, setScope] = useState<"all" | "notes" | "sources">("all");
   const [folder, setFolder] = useState("");
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -61,6 +64,14 @@ export default function AssistantView({ brain, seed, onSeedConsumed, onGoToTab }
     ? enabledProviders.map((id) => AI_PROVIDER_LABEL[id]).join(" → ")
     : "Local engine";
 
+  const questionBefore = (messageIndex: number) => {
+    for (let cursor = messageIndex - 1; cursor >= 0; cursor -= 1) {
+      const previous = brain.store.chat[cursor];
+      if (previous?.role === "user") return previous.text;
+    }
+    return "";
+  };
+
   return (
     <div className="sb-assistant">
       <div className="sb-chat">
@@ -70,6 +81,22 @@ export default function AssistantView({ brain, seed, onSeedConsumed, onGoToTab }
             <h2 className="sb-page-title">Ask your knowledge base</h2>
           </div>
           <div className="sb-chat-toolbar-meta">
+            <button
+              type="button"
+              className="sb-btn sb-btn-small"
+              onClick={() => setWriteOpen(true)}
+              disabled={!index || brain.draftingNote}
+            >
+              Write a note
+            </button>
+            <button
+              type="button"
+              className="sb-btn sb-btn-small"
+              onClick={() => setExpandOpen(true)}
+              disabled={!index || brain.expandingNote}
+            >
+              Expand a note
+            </button>
             <Badge tone={enabledProviders.length ? "accent" : "local"}>{provider}</Badge>
             <span>
               {index ? `${index.health.notes} notes · ${index.health.sources} sources` : "Indexing…"}
@@ -112,7 +139,7 @@ export default function AssistantView({ brain, seed, onSeedConsumed, onGoToTab }
               </ul>
             </div>
           ) : (
-            brain.store.chat.map((message) => (
+            brain.store.chat.map((message, messageIndex) => (
               <article key={message.id} className={`sb-msg sb-msg-${message.role}`}>
                 <div className="sb-msg-meta">
                   <span>{message.role === "user" ? "You" : "NTS"}</span>
@@ -138,6 +165,27 @@ export default function AssistantView({ brain, seed, onSeedConsumed, onGoToTab }
                   <p className="sb-msg-text">{message.text}</p>
                 )}
                 {message.error && <p className="sb-inline-warning">{message.error}</p>}
+                {message.role === "assistant" && (
+                  <div className="sb-row-actions">
+                    <button
+                      type="button"
+                      className="sb-link-btn"
+                      disabled={brain.draftingNote}
+                      onClick={() =>
+                        void brain.startNoteDraft({
+                          instruction: questionBefore(messageIndex),
+                          sourceText: message.text,
+                          folder: folder || undefined,
+                        })
+                      }
+                    >
+                      Save as note
+                    </button>
+                    <span className="sb-fineprint">
+                      Drafts a note from this answer; you review and confirm it.
+                    </span>
+                  </div>
+                )}
                 {message.citations && message.citations.length > 0 && (
                   <div className="sb-citations">
                     <span className="sb-citations-title">Sources</span>
@@ -249,6 +297,32 @@ export default function AssistantView({ brain, seed, onSeedConsumed, onGoToTab }
       </div>
 
       <aside className="sb-rail">
+        <Panel title="Write a note" className="sb-rail-panel">
+          <p className="sb-rail-text">
+            The AI drafts the note, checks it against existing notes, removes links to notes that do not exist
+            and files it in a folder it creates for you. Nothing is written until you confirm it.
+          </p>
+          <textarea
+            className="sb-write-input"
+            rows={3}
+            value={notePrompt}
+            placeholder="A decision, a topic, what the note should capture…"
+            onChange={(event) => setNotePrompt(event.target.value)}
+            disabled={!index || brain.draftingNote}
+          />
+          <button
+            type="button"
+            className="sb-btn sb-btn-small sb-btn-primary"
+            onClick={() => {
+              if (!notePrompt.trim()) return;
+              void brain.startNoteDraft({ instruction: notePrompt, folder: folder || undefined });
+            }}
+            disabled={!notePrompt.trim() || !index || brain.draftingNote}
+          >
+            {brain.draftingNote ? "Drafting…" : "Draft note"}
+          </button>
+        </Panel>
+
         <Panel title="How it answers" className="sb-rail-panel">
           <p className="sb-rail-text">
             Passages are ranked with a local BM25 index combined with a local vector score, so misspellings and shared
@@ -292,6 +366,297 @@ export default function AssistantView({ brain, seed, onSeedConsumed, onGoToTab }
           </p>
         </Panel>
       </aside>
+
+      <WriteNoteDialog
+        brain={brain}
+        folder={folder || undefined}
+        open={writeOpen}
+        onClose={() => setWriteOpen(false)}
+      />
+      {expandOpen && <ExpandNoteDialog brain={brain} onClose={() => setExpandOpen(false)} />}
+      <NoteDraftDialog brain={brain} />
+    </div>
+  );
+}
+
+function WriteNoteDialog({
+  brain,
+  folder,
+  open,
+  onClose,
+}: {
+  brain: SecondBrainApi;
+  folder?: string;
+  open: boolean;
+  onClose: () => void;
+}) {
+  const [instruction, setInstruction] = useState("");
+  const [drafting, setDrafting] = useState(false);
+
+  useEffect(() => {
+    if (open) {
+      setInstruction("");
+      setDrafting(false);
+    }
+  }, [open]);
+
+  if (!open) return null;
+
+  const draft = async () => {
+    const value = instruction.trim();
+    if (!value) return;
+    setDrafting(true);
+    const started = await brain.startNoteDraft({ instruction: value, folder });
+    setDrafting(false);
+    if (started) onClose();
+  };
+
+  return (
+    <div className="sb-modal-overlay" role="dialog" aria-modal="true" aria-label="Write a note">
+      <div className="sb-modal">
+        <header className="sb-modal-head">
+          <div>
+            <h2>Write a note</h2>
+            <p>
+              Describe what the note should capture. The AI drafts it, checks existing notes for overlap and
+              proposes a folder; you review everything before it is saved.
+            </p>
+          </div>
+          <button type="button" className="sb-link-btn" onClick={onClose}>
+            Close
+          </button>
+        </header>
+        <div className="sb-modal-body">
+          <div className="sb-form">
+            <label>
+              What should the note cover?
+              <textarea
+                rows={5}
+                value={instruction}
+                placeholder="A decision, a topic, what the note should capture…"
+                onChange={(event) => setInstruction(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+                    event.preventDefault();
+                    void draft();
+                  }
+                }}
+              />
+            </label>
+          </div>
+        </div>
+        <footer className="sb-modal-footer">
+          <button type="button" className="sb-btn" onClick={onClose} disabled={drafting}>
+            Cancel
+          </button>
+          <button
+            type="button"
+            className="sb-btn sb-btn-primary"
+            onClick={() => void draft()}
+            disabled={!instruction.trim() || drafting || brain.draftingNote}
+          >
+            {drafting || brain.draftingNote ? "Drafting…" : "Draft note"}
+          </button>
+        </footer>
+      </div>
+    </div>
+  );
+}
+
+function ExpandNoteDialog({ brain, onClose }: { brain: SecondBrainApi; onClose: () => void }) {
+  const notes = useMemo(
+    () =>
+      (brain.index?.docs ?? [])
+        .filter((doc) => doc.kind === "note")
+        .sort((a, b) => a.title.localeCompare(b.title)),
+    [brain.index],
+  );
+  const [docId, setDocId] = useState(notes[0]?.id ?? "");
+  const [running, setRunning] = useState(false);
+
+  const run = async () => {
+    if (!docId) return;
+    setRunning(true);
+    const expanded = await brain.expandNote(docId);
+    setRunning(false);
+    if (expanded) onClose();
+  };
+
+  return (
+    <div className="sb-modal-overlay" role="dialog" aria-modal="true" aria-label="Expand a note">
+      <div className="sb-modal">
+        <header className="sb-modal-head">
+          <div>
+            <h2>Expand a note</h2>
+            <p>
+              The AI rewrites the note with context from related notes. The result arrives in Review as a
+              diff; nothing is written until you apply it, and the previous body is saved first.
+            </p>
+          </div>
+          <button type="button" className="sb-link-btn" onClick={onClose}>
+            Close
+          </button>
+        </header>
+        <div className="sb-modal-body">
+          <div className="sb-form">
+            <label>
+              Note
+              <select value={docId} onChange={(event) => setDocId(event.target.value)}>
+                {notes.map((doc) => (
+                  <option key={doc.id} value={doc.id}>
+                    {doc.title}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          {notes.length === 0 && (
+            <p className="sb-inline-warning">There are no indexed notes to expand yet.</p>
+          )}
+          <p className="sb-fineprint">
+            Expansion uses the notes closest to this one. If they add nothing, the note is sent back unchanged
+            and nothing is queued.
+          </p>
+        </div>
+        <footer className="sb-modal-footer">
+          <button type="button" className="sb-btn" onClick={onClose} disabled={running}>
+            Cancel
+          </button>
+          <button
+            type="button"
+            className="sb-btn sb-btn-primary"
+            onClick={() => void run()}
+            disabled={!docId || running || brain.expandingNote}
+          >
+            {running || brain.expandingNote ? "Expanding…" : "Expand"}
+          </button>
+        </footer>
+      </div>
+    </div>
+  );
+}
+
+function NoteDraftDialog({ brain }: { brain: SecondBrainApi }) {
+  const draft = brain.noteDraft;
+  const [title, setTitle] = useState("");
+  const [folderPath, setFolderPath] = useState("");
+  const [tags, setTags] = useState("");
+  const [body, setBody] = useState("");
+  const [creating, setCreating] = useState(false);
+
+  useEffect(() => {
+    if (!draft) return;
+    setTitle(draft.plan.title);
+    setFolderPath(draft.plan.folder);
+    setTags(draft.plan.tags.join(", "));
+    setBody(draft.plan.body);
+    setCreating(false);
+  }, [draft]);
+
+  if (!draft) return null;
+
+  const provider = draft.provider
+    ? `${AI_PROVIDER_LABEL[draft.provider]}${draft.model ? ` · ${draft.model}` : ""}`
+    : "Local capture";
+  const tooShort = body.trim().length < 40 || !title.trim();
+
+  const create = async () => {
+    setCreating(true);
+    const created = await brain.createDraftNote({
+      title,
+      folder: folderPath,
+      tags: tags.split(",").map((tag) => tag.trim()).filter(Boolean),
+      body,
+    });
+    setCreating(false);
+    if (!created) return;
+  };
+
+  return (
+    <div className="sb-modal-overlay" role="dialog" aria-modal="true" aria-label="Draft note">
+      <div className="sb-modal sb-modal-wide">
+        <header className="sb-modal-head">
+          <div>
+            <h2>Draft note</h2>
+            <p>
+              {provider} wrote this draft. Edit anything before saving; NTS checked the links and nearby notes,
+              and the folder is created if it does not exist yet.
+            </p>
+          </div>
+          <button type="button" className="sb-link-btn" onClick={brain.discardDraftNote}>
+            Close
+          </button>
+        </header>
+
+        <div className="sb-modal-body">
+          {draft.duplicate && (
+            <p className="sb-inline-warning">
+              “{draft.duplicate.title}” already covers this ({Math.round(draft.duplicate.score * 100)}% overlap).
+              Saving adds a second note; extend the existing one instead if it says the same thing.
+            </p>
+          )}
+          {draft.brokenLinks.length > 0 && (
+            <p className="sb-fineprint">
+              Removed {draft.brokenLinks.length} link{draft.brokenLinks.length === 1 ? "" : "s"} to notes that do
+              not exist: {draft.brokenLinks.slice(0, 4).join(", ")}
+              {draft.brokenLinks.length > 4 ? "…" : ""}. Their text was kept.
+            </p>
+          )}
+          {draft.links.length > 0 && (
+            <p className="sb-fineprint">Links: {draft.links.slice(0, 6).join(", ")}</p>
+          )}
+
+          <div className="sb-form sb-form-grid">
+            <label>
+              Title
+              <input value={title} onChange={(event) => setTitle(event.target.value)} />
+            </label>
+            <label>
+              Folder
+              <input
+                value={folderPath}
+                list="sb-draft-folders"
+                placeholder="AI Brain/Projects"
+                onChange={(event) => setFolderPath(event.target.value)}
+              />
+              <datalist id="sb-draft-folders">
+                {brain.folderOptions.map((path) => (
+                  <option key={path} value={path} />
+                ))}
+              </datalist>
+            </label>
+            <label className="sb-span-2">
+              Tags
+              <input
+                value={tags}
+                placeholder="decision, design"
+                onChange={(event) => setTags(event.target.value)}
+              />
+            </label>
+            <label className="sb-span-2">
+              Body
+              <textarea rows={14} value={body} onChange={(event) => setBody(event.target.value)} />
+            </label>
+          </div>
+          <p className="sb-fineprint">
+            The note is indexed right after it is saved, so the assistant can find it in later questions.
+          </p>
+        </div>
+
+        <footer className="sb-modal-footer">
+          <button type="button" className="sb-btn" onClick={brain.discardDraftNote} disabled={creating}>
+            Discard
+          </button>
+          <button
+            type="button"
+            className="sb-btn sb-btn-primary"
+            onClick={() => void create()}
+            disabled={creating || tooShort}
+          >
+            {creating ? "Creating…" : "Create note"}
+          </button>
+        </footer>
+      </div>
     </div>
   );
 }

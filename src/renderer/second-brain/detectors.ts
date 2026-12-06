@@ -6,6 +6,7 @@
 import { uid } from "./ids";
 import type {
   AgentId,
+  Concept,
   KnowledgeDoc,
   KnowledgeIndex,
   Suggestion,
@@ -15,6 +16,7 @@ import {
   extractCodeBlocks,
   extractWikiLinks,
   fold,
+  isFolderInside,
   jaccard,
   markdownToPlain,
   openQuestions,
@@ -427,6 +429,139 @@ export function suggestTags(index: KnowledgeIndex): Suggestion[] {
       }),
     );
     if (results.length >= 8) break;
+  }
+  return results;
+}
+
+/**
+ * Auto-organizer: files a note that has no folder where its strongest related
+ * notes already live. It only proposes an existing folder path; the move is a
+ * metadata change and the note body is never touched.
+ */
+export function suggestFolders(index: KnowledgeIndex): Suggestion[] {
+  const results: Suggestion[] = [];
+  for (const doc of notesOf(index)) {
+    if (doc.folder) continue;
+    const folders = new Map<string, { score: number; titles: string[] }>();
+    for (const relation of (index.relations.get(doc.id) ?? []).slice(0, 5)) {
+      if (relation.score < 0.12) continue;
+      const related = index.byId.get(relation.targetId);
+      if (!related || related.kind !== "note" || !related.folder) continue;
+      const entry = folders.get(related.folder) ?? { score: 0, titles: [] };
+      entry.score += relation.score;
+      if (!entry.titles.includes(related.title)) entry.titles.push(related.title);
+      folders.set(related.folder, entry);
+    }
+    if (!folders.size) continue;
+    const [folder, best] = [...folders.entries()].sort(
+      (a, b) => b[1].score - a[1].score || a[0].localeCompare(b[0]),
+    )[0];
+    // One weak relation is not enough to reorganize a note.
+    if (best.score < 0.3) continue;
+    results.push(
+      suggestion({
+        kind: "folder",
+        agent: "organizer",
+        docId: doc.id,
+        title: `File “${doc.title}” under “${folder}”`,
+        detail: `This note has no folder. ${
+          best.titles.length === 1 ? "One related note" : `${best.titles.length} related notes`
+        } already ${best.titles.length === 1 ? "lives" : "live"} in “${folder}”. Moving it changes only the folder; the body stays the same.`,
+        evidence: best.titles.slice(0, 3).map((title) => `${title} — ${folder}`),
+        confidence: Math.min(0.78, 0.4 + best.score / 2),
+        payload: { folder },
+      }),
+    );
+    if (results.length >= 5) break;
+  }
+  return results;
+}
+
+const MIN_CONCEPT_FOLDER_NOTES = 4;
+const MAX_CONCEPT_FOLDER_MOVES = 12;
+const MAX_CONCEPT_FOLDERS = 8;
+
+function conceptFolderName(label: string): string {
+  const clean = label
+    .replace(/[\\/:*?"<>|]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 60);
+  if (clean.length < 2) return "";
+  return clean.charAt(0).toUpperCase() + clean.slice(1);
+}
+
+/**
+ * Builds a concept folder inside AI Brain from the user's own notes. The user's
+ * notes are read only: nothing is moved, and the derived concept note links
+ * back to them.
+ */
+export function suggestConceptFolders(index: KnowledgeIndex, rootFolder = "AI Brain"): Suggestion[] {
+  const root = rootFolder.trim() || "AI Brain";
+  const candidates: { concept: Concept; docs: KnowledgeDoc[] }[] = [];
+  for (const concept of index.concepts.values()) {
+    if (concept.kind === "tag") continue;
+    // Long phrases make poor folder names; keep concepts to three words or fewer.
+    if (concept.label.trim().split(/\s+/).length > 3) continue;
+    const docs: KnowledgeDoc[] = [];
+    for (const docId of concept.docIds) {
+      const doc = index.byId.get(docId);
+      if (!doc || doc.kind !== "note" || doc.noteId === undefined) continue;
+      if (isFolderInside(doc.folder, root)) continue;
+      docs.push(doc);
+    }
+    if (docs.length < MIN_CONCEPT_FOLDER_NOTES) continue;
+    candidates.push({ concept, docs });
+  }
+  const words = (label: string) => label.trim().split(/\s+/).length;
+  candidates.sort(
+    (a, b) =>
+      b.docs.length - a.docs.length ||
+      words(a.concept.label) - words(b.concept.label) ||
+      b.concept.mentions - a.concept.mentions,
+  );
+
+  const claimed = new Set<string>();
+  const results: Suggestion[] = [];
+  for (const candidate of candidates) {
+    const docs = candidate.docs.filter((doc) => !claimed.has(doc.id)).slice(0, MAX_CONCEPT_FOLDER_MOVES);
+    if (docs.length < MIN_CONCEPT_FOLDER_NOTES) continue;
+    const folder = conceptFolderName(candidate.concept.label);
+    if (!folder) continue;
+    for (const doc of docs) claimed.add(doc.id);
+    const label = candidate.concept.label.trim();
+    const links = docs.map((doc) => {
+      const sentence = splitSentences(markdownToPlain(doc.text))[0] ?? "";
+      return `- [[${doc.title}]]${sentence ? ` — ${truncate(sentence, 140)}` : ""}`;
+    });
+    const draftBody = [
+      `# Concept — ${label}`,
+      `> Built from ${docs.length} notes outside AI Brain. Links point back to the originals; nothing was moved.`,
+      "",
+      "## Notes",
+      "",
+      ...links,
+      "",
+    ].join("\n");
+    results.push(
+      suggestion({
+        kind: "cluster",
+        agent: "organizer",
+        docId: docs[0].id,
+        title: `Create “${folder}” in AI Brain from ${docs.length} notes about “${label}”`,
+        detail: `These notes share the concept “${label}”. Accepting creates the folder inside AI Brain with a concept note that links back to them; your notes are not moved or edited.`,
+        evidence: docs.slice(0, 3).map((doc) => doc.title),
+        confidence: Math.min(0.8, 0.45 + docs.length / 40),
+        payload: {
+          folder,
+          docIds: docs.map((doc) => doc.id),
+          draftTitle: `Concept — ${truncate(label, 100)}`,
+          draftBody,
+          tags: ["concept-folder"],
+        },
+      }),
+    );
+    if (results.length >= MAX_CONCEPT_FOLDERS) break;
   }
   return results;
 }

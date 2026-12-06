@@ -4,6 +4,8 @@ import type { SuggestionKind } from "../../second-brain/types";
 export const KIND_LABEL: Record<SuggestionKind, string> = {
   link: "Link",
   tag: "Tag",
+  folder: "Folder",
+  cluster: "Concept folder",
   gap: "Gap",
   duplicate: "Duplicate",
   contradiction: "Contradiction",

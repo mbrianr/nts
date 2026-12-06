@@ -24,6 +24,8 @@ const KINDS: SuggestionKind[] = [
   "gap",
   "link",
   "tag",
+  "folder",
+  "cluster",
   "duplicate",
   "contradiction",
   "stale",
@@ -45,6 +47,10 @@ function primaryLabel(suggestion: Suggestion): string {
     case "link":
     case "tag":
       return "Review change";
+    case "folder":
+      return "Move note";
+    case "cluster":
+      return "Create in AI Brain";
     case "synthesis":
     case "summary":
       return "Edit draft";
@@ -61,6 +67,10 @@ function actionHint(suggestion: Suggestion): string {
       return "Adds a link after saving a snapshot.";
     case "tag":
       return "Adds tags without touching the body.";
+    case "folder":
+      return "Moves the note to another folder. The body is unchanged.";
+    case "cluster":
+      return "Creates a folder in AI Brain with a note linking your notes. They are not moved.";
     case "synthesis":
     case "summary":
       return "Creates a new draft note; the original stays intact.";
@@ -132,6 +142,11 @@ export default function ReviewView({ brain, onGoToTab }: Props) {
     if (suggestion.kind === "gap") {
       const ok = await brain.acceptSuggestion(suggestion);
       if (ok) setNotice({ text: "Research brief created in the Research tab.", tab: "research" });
+      return;
+    }
+    if (suggestion.kind === "folder") {
+      const ok = await brain.acceptSuggestion(suggestion);
+      if (ok) setNotice({ text: "Note moved to the suggested folder." });
       return;
     }
     if (suggestion.kind === "link" || suggestion.kind === "tag" || suggestion.kind === "synthesis" || suggestion.kind === "summary") {
@@ -293,7 +308,7 @@ export default function ReviewView({ brain, onGoToTab }: Props) {
           <h2 className="sb-page-title">Knowledge review</h2>
           <p className="sb-page-sub">
             Suggestions are proposals. Nothing is written to a note until you accept it, and link edits save a
-            snapshot first.
+            snapshot first. With automatic research on, its own append-only updates are applied for you.
           </p>
         </div>
         <div className="sb-row-actions">

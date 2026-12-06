@@ -394,6 +394,17 @@ export default function MapView({ brain, onAsk }: Props) {
               <p className="sb-rail-text">
                 {selectedNote.wordCount} words · updated {new Date(selectedNote.updatedAt).toLocaleDateString()}
               </p>
+              <div className="sb-row-actions sb-expand-row">
+                <button
+                  type="button"
+                  className="sb-btn sb-btn-small"
+                  onClick={() => void brain.expandNote(selectedNote.id)}
+                  disabled={brain.expandingNote}
+                >
+                  {brain.expandingNote ? "Expanding…" : "Expand with AI"}
+                </button>
+                <span className="sb-fineprint">Uses the related notes below; you review a diff first.</span>
+              </div>
               <h4 className="sb-side-title">Related notes</h4>
               {related.length === 0 ? (
                 <p className="sb-fineprint">No relations above the local threshold.</p>

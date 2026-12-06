@@ -8,11 +8,14 @@ import {
   detectStale,
   distillSources,
   findCodeIssues,
+  suggestConceptFolders,
+  suggestFolders,
   suggestLinks,
   suggestSummaries,
   suggestTags,
   synthesizeConcepts,
 } from "./detectors";
+import { planVault } from "./planner";
 import type { AgentId, KnowledgeIndex, Suggestion } from "./types";
 
 export interface AgentDefinition {
@@ -25,6 +28,14 @@ export interface AgentDefinition {
 
 export const AGENTS: AgentDefinition[] = [
   {
+    id: "planner",
+    name: "Planner",
+    role: "Whole vault",
+    description:
+      "Reads every note outside AI Brain, runs the structure, link, gap and freshness checks in one pass and drafts a plan note inside AI Brain/Plans.",
+    detect: (index) => planVault(index),
+  },
+  {
     id: "importer",
     name: "Importer",
     role: "Sources → notes",
@@ -35,8 +46,8 @@ export const AGENTS: AgentDefinition[] = [
     id: "organizer",
     name: "Organizer",
     role: "Tags & structure",
-    description: "Suggests tags for notes that never got filed, using recurring concepts.",
-    detect: suggestTags,
+    description: "Suggests tags and a folder for notes that never got filed, using recurring concepts and related notes.",
+    detect: (index) => [...suggestTags(index), ...suggestFolders(index), ...suggestConceptFolders(index)],
   },
   {
     id: "connector",
@@ -100,6 +111,7 @@ export function suggestionFingerprint(suggestion: Suggestion): string {
     suggestion.docId,
     suggestion.relatedDocId ?? "",
     suggestion.payload?.linkTo ?? "",
+    suggestion.payload?.folder ?? "",
     suggestion.payload?.draftTitle ?? "",
     (suggestion.payload?.tags ?? []).join(","),
     suggestion.title,

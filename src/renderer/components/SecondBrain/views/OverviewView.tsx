@@ -16,6 +16,7 @@ interface Props {
 
 const SIGNALS: { kind: SuggestionKind; label: string }[] = [
   { kind: "gap", label: "Gaps & questions" },
+  { kind: "folder", label: "Folder moves" },
   { kind: "duplicate", label: "Likely duplicates" },
   { kind: "contradiction", label: "Possible contradictions" },
   { kind: "stale", label: "Possibly outdated" },

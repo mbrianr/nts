@@ -71,7 +71,7 @@ export interface IdeaInput {
 export function ideaSuggestions(ideas: IdeaDraft[], input: IdeaInput): Suggestion[] {
   if (!input.docIds.length) return [];
   const now = Date.now();
-  const origin = input.folder || "AI Brain";
+  const origin = input.folder || "all notes";
   const provenance = [origin, input.provider ? `${input.provider}${input.model ? ` · ${input.model}` : ""}` : ""]
     .filter(Boolean)
     .join(" · ");
@@ -81,7 +81,7 @@ export function ideaSuggestions(ideas: IdeaDraft[], input: IdeaInput): Suggestio
     agent: "writer",
     docId: input.docIds[index % input.docIds.length],
     title: `Idea — ${idea.title}`,
-    detail: `Generated from the “${origin}” folder${input.provider ? ` with ${input.provider}` : ""}. It is a draft: edit it before saving, and accept it to create the note inside your AI Brain folder.`,
+    detail: `Generated from ${origin}${input.provider ? ` with ${input.provider}` : ""}. It is a draft: edit it before saving, and accept it to create the note inside your AI Brain folder.`,
     evidence: [provenance],
     confidence: 0.5,
     status: "open",

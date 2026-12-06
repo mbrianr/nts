@@ -9,7 +9,8 @@ interface Props {
 }
 
 export default function AgentsView({ brain }: Props) {
-  const { runs, automations } = brain.store;
+  const { runs, automations, settings } = brain.store;
+  const policy = settings.automation;
 
   return (
     <div className="sb-page sb-page-wide">
@@ -23,6 +24,14 @@ export default function AgentsView({ brain }: Props) {
           </p>
         </div>
         <div className="sb-row-actions">
+          <button
+            type="button"
+            className="sb-btn"
+            onClick={() => void brain.generatePlan()}
+            disabled={!brain.index || brain.indexing}
+          >
+            Write model plan
+          </button>
           <button
             type="button"
             className="sb-btn sb-btn-primary"
@@ -101,8 +110,37 @@ export default function AgentsView({ brain }: Props) {
               </div>
             ))}
           </div>
+          <div className="sb-automation-list">
+            <span className="sb-eyebrow">Automatic review &amp; research</span>
+            <div className="sb-automation">
+              <Toggle
+                checked={policy.autoTriage}
+                onChange={(value) => brain.updateSettings({ automation: { ...policy, autoTriage: value } })}
+                label="Auto-triage safe suggestions"
+                description="Accepts tag, folder and research-brief suggestions on its own. Edits that rewrite a note body stay in the queue."
+              />
+            </div>
+            <div className="sb-automation">
+              <Toggle
+                checked={policy.autoResearch}
+                onChange={(value) => brain.updateSettings({ automation: { ...policy, autoResearch: value } })}
+                label="Run research briefs"
+                description="Runs one queued brief at a time with the configured model, at most every 10 minutes, then applies the append-only update (snapshot first) or creates a research note when the brief has no origin."
+              />
+            </div>
+            <div className="sb-automation">
+              <Toggle
+                checked={policy.autoIdeas}
+                onChange={(value) => brain.updateSettings({ automation: { ...policy, autoIdeas: value } })}
+                label="Generate idea notes"
+                description="Asks the model for new notes grounded in every note outside AI Brain. One pass every 15 minutes continues where the last one stopped, so new notes and folders join the sweep, and creates the ideas inside AI Brain."
+              />
+            </div>
+          </div>
           <p className="sb-fineprint">
-            Automations only create suggestions. Accepting a suggestion is always a human action.
+            Automations only create suggestions. Auto-triage accepts tags, folder moves and research briefs;
+            automatic research applies its own append-only diffs and keeps a snapshot. Other body edits still wait
+            for you.
           </p>
         </Panel>
 

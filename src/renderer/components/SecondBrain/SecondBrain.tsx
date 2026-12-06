@@ -21,7 +21,9 @@ interface Props {
   onOpenNote: (noteId: number) => void;
   onApplyNoteEdit: (noteId: number, patch: { content?: string; tags?: string[] }) => Promise<boolean>;
   onCreateNote: (title: string, content: string, tags?: string[]) => Promise<number | null>;
+  onMoveNote?: (noteId: number, folderId: number) => Promise<boolean>;
   getNoteText: (noteId: number) => Promise<string | null>;
+  onFoldersChanged?: () => void | Promise<void>;
   onGoToNotes: () => void;
   onToast: (message: string, type?: "success" | "error") => void;
 }
@@ -44,7 +46,9 @@ export default function SecondBrain({
   onOpenNote,
   onApplyNoteEdit,
   onCreateNote,
+  onMoveNote,
   getNoteText,
+  onFoldersChanged,
   onGoToNotes,
   onToast,
 }: Props) {
@@ -55,7 +59,9 @@ export default function SecondBrain({
     onOpenNote,
     onApplyNoteEdit,
     onCreateNote,
+    onMoveNote,
     getNoteText,
+    onFoldersChanged,
     onToast,
   });
   const [tab, setTab] = useState<TabKey>("overview");

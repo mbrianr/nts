@@ -125,11 +125,14 @@ export type AgentId =
   | "connector"
   | "summarizer"
   | "updater"
-  | "programmer";
+  | "programmer"
+  | "planner";
 
 export type SuggestionKind =
   | "link"
   | "tag"
+  | "folder"
+  | "cluster"
   | "gap"
   | "duplicate"
   | "contradiction"
@@ -163,6 +166,8 @@ export interface Suggestion {
     conceptId?: string;
     /** Subfolder under the AI Brain root where an accepted note is created. */
     folder?: string;
+    /** Notes a concept-folder suggestion would move together. */
+    docIds?: string[];
   };
 }
 
@@ -269,7 +274,7 @@ export interface ChatMessage {
 }
 
 export interface Automation {
-  id: "dedupe" | "gaps" | "stale" | "relations";
+  id: "dedupe" | "gaps" | "stale" | "relations" | "organize" | "planner";
   name: string;
   description: string;
   enabled: boolean;
@@ -320,9 +325,25 @@ export interface AiBrainSettings {
   /** When on, every note the AI creates lands under `rootFolder`. */
   enabled: boolean;
   rootFolder: string;
-  /** Notes under this folder (path contains it) feed the idea pass. */
+  /** Kept for older stores; the idea pass now reads every note outside AI Brain. */
   reviewFolder: string;
   maxIdeas: number;
+}
+
+export interface AutomationPolicy {
+  /** Accepts tag, folder and research-brief suggestions without a click. */
+  autoTriage: boolean;
+  /** Runs queued research briefs automatically, one at a time. */
+  autoResearch: boolean;
+  lastResearchAt?: number;
+  /** Asks the model for ideas and creates those notes without a click. */
+  autoIdeas: boolean;
+  lastIdeasAt?: number;
+  /** Doc id where the last pass stopped, so the next pass continues the sweep. */
+  lastIdeasDocId?: string;
+  /** Last model-written plan, throttled by the same automation cooldown. */
+  lastPlanAt?: number;
+  lastPlanDocId?: string;
 }
 
 export interface BrainSettings {
@@ -330,6 +351,7 @@ export interface BrainSettings {
   redactSecrets: boolean;
   ai: AiSettings;
   aiBrain: AiBrainSettings;
+  automation: AutomationPolicy;
 }
 
 export interface BrainStore {

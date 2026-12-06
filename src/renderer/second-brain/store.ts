@@ -47,6 +47,8 @@ export const DEFAULT_SETTINGS: BrainSettings = {
     embeddings: { enabled: false, model: "gemini-embedding-001", dimensions: 768 },
   },
   aiBrain: { enabled: true, rootFolder: "AI Brain", reviewFolder: "project", maxIdeas: 5 },
+  // Both off by default: the review queue stays a human decision until asked otherwise.
+  automation: { autoTriage: false, autoResearch: false, autoIdeas: false },
 };
 
 export function defaultSettings(): BrainSettings {
@@ -62,6 +64,7 @@ export function defaultSettings(): BrainSettings {
       embeddings: { ...DEFAULT_SETTINGS.ai.embeddings },
     },
     aiBrain: { ...DEFAULT_SETTINGS.aiBrain },
+    automation: { ...DEFAULT_SETTINGS.automation },
   };
 }
 
@@ -82,6 +85,19 @@ export const DEFAULT_AUTOMATIONS: Automation[] = [
     id: "gaps",
     name: "Gap scan",
     description: "Finds stubs, missing notes and unresolved questions.",
+    enabled: false,
+  },
+  {
+    id: "organize",
+    name: "Concept folders",
+    description: "Groups notes that share a concept and proposes a folder with a concept note inside AI Brain.",
+    enabled: false,
+  },
+  {
+    id: "planner",
+    name: "Planner sweep",
+    description:
+      "Reads everything outside AI Brain, proposes tags, folders, links and gaps, and has the model write a whole-vault plan inside AI Brain/Plans.",
     enabled: false,
   },
   {
@@ -198,6 +214,32 @@ export function decodeBrainStore(raw: string): LoadedStore {
         ? Math.max(1, Math.min(10, Math.round(Number(savedBrain.maxIdeas))))
         : DEFAULT_SETTINGS.aiBrain.maxIdeas,
     };
+    const savedAutomation = (settings.automation ?? {}) as Partial<BrainSettings["automation"]>;
+    const automation: BrainSettings["automation"] = {
+      autoTriage: savedAutomation.autoTriage === true,
+      autoResearch: savedAutomation.autoResearch === true,
+      lastResearchAt:
+        typeof savedAutomation.lastResearchAt === "number" && Number.isFinite(savedAutomation.lastResearchAt)
+          ? savedAutomation.lastResearchAt
+          : undefined,
+      autoIdeas: savedAutomation.autoIdeas === true,
+      lastIdeasAt:
+        typeof savedAutomation.lastIdeasAt === "number" && Number.isFinite(savedAutomation.lastIdeasAt)
+          ? savedAutomation.lastIdeasAt
+          : undefined,
+      lastIdeasDocId:
+        typeof savedAutomation.lastIdeasDocId === "string" && savedAutomation.lastIdeasDocId.trim()
+          ? savedAutomation.lastIdeasDocId
+          : undefined,
+      lastPlanAt:
+        typeof savedAutomation.lastPlanAt === "number" && Number.isFinite(savedAutomation.lastPlanAt)
+          ? savedAutomation.lastPlanAt
+          : undefined,
+      lastPlanDocId:
+        typeof savedAutomation.lastPlanDocId === "string" && savedAutomation.lastPlanDocId.trim()
+          ? savedAutomation.lastPlanDocId
+          : undefined,
+    };
     if (!ai.manualModels.length) {
       const provider = ai.manualProvider;
       const model =
@@ -229,6 +271,7 @@ export function decodeBrainStore(raw: string): LoadedStore {
         redactSecrets: settings.redactSecrets !== false,
         ai,
         aiBrain,
+        automation,
       },
     };
     return { store, recovered: false };

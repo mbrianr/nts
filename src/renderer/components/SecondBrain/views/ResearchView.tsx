@@ -138,7 +138,8 @@ export default function ResearchView({ brain, onGoToTab }: Props) {
           <h2 className="sb-page-title">Turn gaps into briefs</h2>
           <p className="sb-page-sub">
             NTS prepares the brief and runs it with Gemini, OpenRouter or Ollama when a provider is configured.
-            Results come back as drafts you review — nothing is applied automatically.
+            Results come back as drafts you review; with automatic research on, append-only updates are applied for
+            you and keep a snapshot.
           </p>
         </div>
         <div className="sb-row-actions">

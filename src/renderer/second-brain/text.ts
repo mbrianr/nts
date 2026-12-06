@@ -83,6 +83,14 @@ export function contentTokens(value: string): string[] {
   return tokenize(value).filter((token) => !isStopword(token) && token.length > 2 && !/^[\d._-]+$/.test(token));
 }
 
+/** True when a folder path is the root itself or one of its subfolders. */
+export function isFolderInside(folder: string | undefined, root: string): boolean {
+  const target = fold(folder ?? "").trim();
+  const base = fold(root ?? "").trim();
+  if (!base) return false;
+  return target === base || target.startsWith(`${base}/`);
+}
+
 export function countWords(value: string): number {
   return words(value).length;
 }

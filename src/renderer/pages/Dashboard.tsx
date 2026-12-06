@@ -1332,6 +1332,62 @@ export default function Dashboard({ userName, userEmail, onLogout, isPremium, on
     },
     [safeUpdate],
   );
+
+  // The AI workspace can create folders under AI Brain; refresh the tree so
+  // they show up in the sidebar without a reload.
+  const refreshSecondBrainFolders = useCallback(async () => {
+    const data = await safeUpdate(
+      () => window.api.getAllData(),
+      "Could not refresh folders",
+    );
+    if (!data) return;
+    setFolders(data.folders || []);
+    setNotes((prevNotes) =>
+      (data.notes || []).map((n: Note) => {
+        const existing = prevNotes.find((p) => p.id === n.id);
+        if (existing && existing.content !== undefined) {
+          return { ...n, content: existing.content };
+        }
+        return n;
+      }),
+    );
+  }, [safeUpdate]);
+
+  // Auto-organizer acceptance: a folder move is metadata only, but the note
+  // body is loaded first so an unsaved editor buffer is never replaced by "".
+  const moveSecondBrainNote = useCallback(
+    async (noteId: number, folderId: number): Promise<boolean> => {
+      const note = notes.find((n) => n.id === noteId);
+      if (!note) return false;
+      let content = note.content;
+      if (content === undefined) content = getCachedContent(noteId, "text") ?? undefined;
+      if (content === undefined) {
+        const loaded = await safeUpdate(
+          () => window.api.getNoteContent(noteId),
+          "Could not load the note before moving it",
+        );
+        if (loaded === null) return false;
+        content = loaded || "";
+      }
+      const pendingSave = saveTimersRef.current.get(noteId);
+      if (pendingSave !== undefined) {
+        clearTimeout(pendingSave);
+        saveTimersRef.current.delete(noteId);
+      }
+      const updated: Note = { ...note, content, folderId, updatedAt: Date.now() };
+      const saved = await safeUpdate(
+        () => window.api.updateNote(updated),
+        "Could not move the note",
+      );
+      if (!saved) return false;
+      fetchedNotesRef.current.add(noteId);
+      setCachedContent(noteId, content, "text");
+      setNotes((prev) => prev.map((n) => (n.id === noteId ? updated : n)));
+      return true;
+    },
+    [notes, safeUpdate],
+  );
+
   const onMinimize = useCallback(() => window.api.minimizeWindow(), []);
   const onClose = useCallback(() => window.api.closeWindow(), []);
 
@@ -1384,7 +1440,9 @@ export default function Dashboard({ userName, userEmail, onLogout, isPremium, on
                   onOpenNote={handleOpenBrainNote}
                   onApplyNoteEdit={applySecondBrainEdit}
                   onCreateNote={createSecondBrainNote}
+                  onMoveNote={moveSecondBrainNote}
                   getNoteText={getSecondBrainNoteText}
+                  onFoldersChanged={refreshSecondBrainFolders}
                   onGoToNotes={handleGoToNotes}
                   onToast={showToast}
                 />

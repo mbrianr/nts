@@ -584,16 +584,11 @@ export default function SettingsView({ brain, notes, accountKey }: Props) {
             />
           </label>
           <label>
-            Folder to review
+            Idea source
             <input
-              value={settings.aiBrain.reviewFolder}
-              maxLength={80}
-              placeholder="project"
-              onChange={(event) =>
-                brain.updateSettings({
-                  aiBrain: { ...settings.aiBrain, reviewFolder: event.target.value },
-                })
-              }
+              value={`All notes outside ${settings.aiBrain.rootFolder || "AI Brain"}`}
+              readOnly
+              disabled
             />
           </label>
           <label>
@@ -625,10 +620,10 @@ export default function SettingsView({ brain, notes, accountKey }: Props) {
           </button>
         </div>
         <p className="sb-fineprint">
-          Reads up to 24 notes whose folder path contains “{settings.aiBrain.reviewFolder || "*"}” (the whole vault
-          when that field is empty), quotes them as data and asks the provider for grounded ideas. They arrive as
-          drafts in Review; accepting one creates the note inside “{settings.aiBrain.rootFolder || "AI Brain"}/Ideas”.
-          This pass never edits, moves or deletes a note.
+          Reads up to 24 notes from every note outside “{settings.aiBrain.rootFolder || "AI Brain"}”. Each pass
+          continues where the last one stopped, so the whole vault is covered over time and new notes join the sweep
+          automatically. Excerpts are quoted as data and sent to the provider; accepted ideas are created inside “
+          {settings.aiBrain.rootFolder || "AI Brain"}/Ideas”. This pass never edits, moves or deletes a note.
         </p>
       </Panel>
 

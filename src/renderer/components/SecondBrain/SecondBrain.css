@@ -3539,3 +3539,34 @@ i.sb-node-note {
 	border-color: #4f89c4;
 	outline: none;
 }
+
+/* ---------- Draft note -------------------------------------------------- */
+
+.sb-write-input {
+	width: 100%;
+	min-height: 62px;
+	margin-bottom: 8px;
+	padding: 8px 9px;
+	background: #171717;
+	border: 1px solid #363636;
+	color: #e6e6e6;
+	font: inherit;
+	font-size: 12px;
+	line-height: 1.5;
+	resize: vertical;
+}
+
+.sb-write-input:focus {
+	outline: none;
+	border-color: #4d86bf;
+}
+
+.sb-write-input:disabled {
+	opacity: 0.6;
+}
+
+.sb-expand-row {
+	flex-wrap: wrap;
+	align-items: center;
+	margin-bottom: 10px;
+}
